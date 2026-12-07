@@ -1,0 +1,9 @@
+﻿Chi_So,Gia_Tri
+"Cosin(w_tong_quat, w_nghiem_dong)",0.9999999882
+Tuong_quan_chieu_Train_NumPy_vs_Sklearn,1.0
+Tuong_quan_chieu_Val_NumPy_vs_Sklearn,1.0
+ROC_AUC_Train_LDA_1D,0.755675
+ROC_AUC_Val_LDA_NumPy,0.751373
+ROC_AUC_Val_LDA_Sklearn,0.751373
+Chenh_Lech_AUC_Val,0.0
+Ty_So_Fisher_Sau_Chieu_Train,7.3e-05

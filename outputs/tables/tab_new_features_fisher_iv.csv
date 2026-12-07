@@ -1,0 +1,15 @@
+﻿Ten_Dac_Trung,Y_Nghia,Cong_Thuc,Thang_Do,Fisher_Score,IV,Muc_Manh_IV,Bien_Doi_Chieu,IV_Doi_Chieu,Chenh_Lech_IV,Ty_Le_Fisher_So_MaxGoc
+TOTAL_DELAY_MONTHS,Tổng số tháng chậm trả trong 6 kỳ,sum(PAY_x > 0),Tỉ lệ,0.380657,0.861604,Rất mạnh (≥0.50),PAY_0 (tốt nhất gốc),0.876182,-0.014578,1.3869
+MAX_DELAY_MONTHS,Mức chậm trả lớn nhất 6 kỳ,"max(PAY_0, PAY_2..PAY_6)",Thứ tự,0.302723,0.772659,Rất mạnh (≥0.50),PAY_0 (tốt nhất gốc),0.876182,-0.103523,1.1029
+CONSECUTIVE_DELAY_RECENT,Số tháng chậm trả liên tiếp gần nhất,chuỗi liên tiếp PAY_x > 0 từ PAY_0,Tỉ lệ,0.300407,0.770437,Rất mạnh (≥0.50),PAY_0 (tốt nhất gốc),0.876182,-0.105745,1.0945
+PAY_RATIO_1,Tỉ lệ thanh toán kỳ 1 (cắt ngoại lai Train),"clip(PAY_AMT1 / BILL_AMT2, 0, cap_1)",Tỉ lệ,0.031104,0.222196,Trung bình (0.10–0.30),TB PAY_AMT,0.106576,0.11562,0.1133
+PAY_RATIO_2,Tỉ lệ thanh toán kỳ 2 (cắt ngoại lai Train),"clip(PAY_AMT2 / BILL_AMT3, 0, cap_2)",Tỉ lệ,0.031483,0.172831,Trung bình (0.10–0.30),TB PAY_AMT,0.106576,0.066255,0.1147
+PAY_RATIO_3,Tỉ lệ thanh toán kỳ 3 (cắt ngoại lai Train),"clip(PAY_AMT3 / BILL_AMT4, 0, cap_3)",Tỉ lệ,0.027077,0.150436,Trung bình (0.10–0.30),TB PAY_AMT,0.106576,0.043859,0.0986
+PAY_RATIO_4,Tỉ lệ thanh toán kỳ 4 (cắt ngoại lai Train),"clip(PAY_AMT4 / BILL_AMT5, 0, cap_4)",Tỉ lệ,0.02012,0.12489,Trung bình (0.10–0.30),TB PAY_AMT,0.106576,0.018314,0.0733
+PAY_RATIO_AVG_5M,Tỉ lệ thanh toán trung bình 5 kỳ,mean(PAY_RATIO_1..5),Tỉ lệ,0.032327,0.12387,Trung bình (0.10–0.30),TB PAY_AMT,0.106576,0.017294,0.1178
+DEBT_TREND_6M,Xu hướng dư nợ 6 kỳ (hệ số góc OLS),slope(BILL_AMT6..1 theo t=1..6),Khoảng,0.002064,0.123629,Trung bình (0.10–0.30),TB BILL_AMT,0.013027,0.110602,0.0075
+UTIL_AVG_6M,Tỉ lệ sử dụng hạn mức TB 6 tháng,mean(BILL_AMT1..6) / LIMIT_BAL,Tỉ lệ,0.034366,0.121548,Trung bình (0.10–0.30),TB BILL_AMT,0.013027,0.108521,0.1252
+DEBT_TREND_RATIO,Xu hướng dư nợ chuẩn hóa theo hạn mức,DEBT_TREND_6M / LIMIT_BAL,Tỉ lệ,0.00096,0.10422,Trung bình (0.10–0.30),TB BILL_AMT,0.013027,0.091193,0.0035
+PAY_RATIO_5,Tỉ lệ thanh toán kỳ 5 (cắt ngoại lai Train),"clip(PAY_AMT5 / BILL_AMT6, 0, cap_5)",Tỉ lệ,0.020124,0.102592,Trung bình (0.10–0.30),TB PAY_AMT,0.106576,-0.003984,0.0733
+UTIL_MAX_6M,Tỉ lệ sử dụng hạn mức tối đa 6 tháng,max(BILL_AMT1..6) / LIMIT_BAL,Tỉ lệ,0.018165,0.100153,Trung bình (0.10–0.30),TB BILL_AMT,0.013027,0.087126,0.0662
+UTIL_1,Tỉ lệ sử dụng hạn mức tháng 1,BILL_AMT1 / LIMIT_BAL,Tỉ lệ,0.019584,0.072651,Yếu (0.02–0.10),TB BILL_AMT,0.013027,0.059624,0.0714

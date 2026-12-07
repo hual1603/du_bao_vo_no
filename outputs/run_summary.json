@@ -1,0 +1,197 @@
+{
+  "seed": 2027,
+  "group_g": 1,
+  "elapsed_sec": 46.31,
+  "data_metadata": {
+    "dataset_name": "Default of Credit Card Clients",
+    "uci_id": 350,
+    "source_url": "https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients",
+    "zip_url": "https://archive.ics.uci.edu/static/public/350/default+of+credit+card+clients.zip",
+    "filepath": "D:\\codebase\\du_bao_vo_no\\default of credit card clients.xls",
+    "relative_path": "default of credit card clients.xls",
+    "size_bytes": 5539328,
+    "size_mb": 5.2827,
+    "sha256": "4cd2b8c533ea16075de5d8869dc3cac5c3149a2045cf2f2364cfabc386094900",
+    "expected_sha256": "4cd2b8c533ea16075de5d8869dc3cac5c3149a2045cf2f2364cfabc386094900",
+    "sha256_match": true,
+    "file_timestamp": "2026-12-08T03:24:24+07:00",
+    "verified_at": "2026-12-08T03:43:39+07:00"
+  },
+  "cleaning_stats": {
+    "education_before": {
+      "0": 14,
+      "1": 10585,
+      "2": 14030,
+      "3": 4917,
+      "4": 123,
+      "5": 280,
+      "6": 51
+    },
+    "education_after": {
+      "1": 10585,
+      "2": 14030,
+      "3": 4917,
+      "4": 468
+    },
+    "education_merged_count": 345,
+    "marriage_before": {
+      "0": 54,
+      "1": 13659,
+      "2": 15964,
+      "3": 323
+    },
+    "marriage_after": {
+      "1": 13659,
+      "2": 15964,
+      "3": 377
+    },
+    "marriage_merged_count": 54,
+    "missing_values": 0
+  },
+  "pca_verification": {
+    "max_eigval_abs_err": 9.43689570931383e-16,
+    "max_eigval_rel_err": 9.447799993451775e-15,
+    "max_evr_abs_err": 1.1102230246251565e-16,
+    "max_loading_abs_err": 2.631228568361621e-14,
+    "max_proj_abs_err": 4.2454928461665986e-13,
+    "k_90": 6,
+    "k_95": 7,
+    "pc1_var_pct": 47.76818799375369,
+    "pc2_var_pct": 14.292051534675279,
+    "pc12_cum_pct": 62.06023952842897,
+    "bill6_pc1_var_pct": 90.0681168091779
+  },
+  "lda_auc_val": 0.751373,
+  "lda_corr_val_vs_sklearn": 1.0,
+  "feature_selection": {
+    "filter_iv": [
+      "PAY_0",
+      "TOTAL_DELAY_MONTHS",
+      "MAX_DELAY_MONTHS",
+      "CONSECUTIVE_DELAY_RECENT",
+      "PAY_2",
+      "PAY_3",
+      "PAY_4",
+      "PAY_5",
+      "PAY_6",
+      "PAY_RATIO_1",
+      "PAY_RATIO_2",
+      "LIMIT_BAL",
+      "PAY_AMT1",
+      "PAY_RATIO_3",
+      "PAY_AMT2",
+      "PAY_RATIO_4",
+      "PAY_RATIO_AVG_5M",
+      "DEBT_TREND_6M",
+      "UTIL_AVG_6M",
+      "DEBT_TREND_RATIO",
+      "PAY_RATIO_5",
+      "PAY_AMT3",
+      "UTIL_MAX_6M",
+      "PAY_AMT6",
+      "PAY_AMT4",
+      "UTIL_1",
+      "PAY_AMT5",
+      "BILL_AMT6",
+      "AGE"
+    ],
+    "wrapper_sfs": [
+      "PAY_2",
+      "BILL_AMT6",
+      "PAY_AMT1",
+      "PAY_AMT2",
+      "PAY_AMT4",
+      "PAY_AMT6",
+      "UTIL_MAX_6M",
+      "PAY_RATIO_2",
+      "TOTAL_DELAY_MONTHS",
+      "CONSECUTIVE_DELAY_RECENT",
+      "SEX_2",
+      "EDUCATION_4"
+    ],
+    "embedded_l1": [
+      "TOTAL_DELAY_MONTHS",
+      "PAY_0",
+      "MAX_DELAY_MONTHS",
+      "LIMIT_BAL",
+      "PAY_AMT1",
+      "PAY_3",
+      "PAY_4",
+      "PAY_AMT6",
+      "EDUCATION_4",
+      "PAY_5",
+      "PAY_6",
+      "MARRIAGE_2",
+      "PAY_AMT2",
+      "SEX_2",
+      "BILL_AMT2",
+      "UTIL_AVG_6M",
+      "PAY_2",
+      "PAY_AMT4"
+    ]
+  },
+  "figures": [
+    "outputs\\figures\\fig1_target_and_split.png",
+    "outputs\\figures\\fig2_pay0_hidden_codes.png",
+    "outputs\\figures\\fig3_limit_age_distribution.png",
+    "outputs\\figures\\fig4_demographics_default_rate.png",
+    "outputs\\figures\\fig5_correlation_heatmap.png",
+    "outputs\\figures\\fig6_fisher_iv_comparison.png",
+    "outputs\\figures\\fig7_pca_scree_cumulative.png",
+    "outputs\\figures\\fig8_pca_loadings_pc1_pc2.png",
+    "outputs\\figures\\fig9_lda_projection_distribution.png",
+    "outputs\\figures\\fig10_b65_feature_sets_hughes.png"
+  ],
+  "tv23_integration": {
+    "logistic_grad_check_rel_err": 1.9305469276781762e-11,
+    "logistic_optimizers": [
+      {
+        "optimizer": "batch",
+        "epochs": 40,
+        "final_train_loss": 0.5562,
+        "val_auc": 0.7,
+        "val_ks": 0.3623
+      },
+      {
+        "optimizer": "sgd",
+        "epochs": 15,
+        "final_train_loss": 0.5933,
+        "val_auc": 0.5154,
+        "val_ks": 0.0483
+      },
+      {
+        "optimizer": "mini-batch",
+        "epochs": 40,
+        "final_train_loss": 0.465,
+        "val_auc": 0.7159,
+        "val_ks": 0.3649
+      },
+      {
+        "optimizer": "momentum",
+        "epochs": 40,
+        "final_train_loss": 0.4672,
+        "val_auc": 0.7139,
+        "val_ks": 0.3659
+      }
+    ],
+    "lp_separable_sub1000": false,
+    "lp_message": "The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is Infeasible)",
+    "pla_sub2000_updates_5ep": 2853,
+    "pocket_min_train_errors_8ep": 3453,
+    "pocket_val_accuracy": 0.8058,
+    "mlp_grad_check_rel_err": 5.524482998989675e-11,
+    "mlp_final_train_bce": 0.4206,
+    "mlp_val_auc": 0.771,
+    "mlp_val_ks": 0.4038
+  },
+  "teammate_hooks": {
+    "hand_calc.py": {
+      "status": "pending_teammate_module",
+      "script": "hand_calc.py"
+    },
+    "evaluate.py": {
+      "status": "pending_teammate_module",
+      "script": "evaluate.py"
+    }
+  }
+}
