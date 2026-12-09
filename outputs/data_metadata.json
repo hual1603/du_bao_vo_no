@@ -1,0 +1,15 @@
+{
+  "dataset_name": "Default of Credit Card Clients",
+  "uci_id": 350,
+  "source_url": "https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients",
+  "zip_url": "https://archive.ics.uci.edu/static/public/350/default+of+credit+card+clients.zip",
+  "filepath": "D:\\codebase\\du_bao_vo_no\\default of credit card clients.xls",
+  "relative_path": "default of credit card clients.xls",
+  "size_bytes": 5539328,
+  "size_mb": 5.2827,
+  "sha256": "4cd2b8c533ea16075de5d8869dc3cac5c3149a2045cf2f2364cfabc386094900",
+  "expected_sha256": "4cd2b8c533ea16075de5d8869dc3cac5c3149a2045cf2f2364cfabc386094900",
+  "sha256_match": true,
+  "file_timestamp": "2026-12-08T03:24:24+07:00",
+  "verified_at": "2026-12-08T03:43:39+07:00"
+}
