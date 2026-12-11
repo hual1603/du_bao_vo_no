@@ -1,0 +1,3 @@
+Logistic: R²=0.8422, A=-0.0395, B=1.1810, Brier=0.1425 — chưa đạt bài gốc (R²≈0.965, A≈0, B≈1).
+MLP: R²=0.9513, A=-0.0049, B=0.9716, Brier=0.1340 — rất gần bài gốc (R²≈0.965, A≈0, B≈1).
+So sánh: MLP có R² cao nhất (0.9513); MLP có Brier thấp nhất (0.1340).
