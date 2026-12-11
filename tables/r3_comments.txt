@@ -1,0 +1,3 @@
+Logistic: tau_emp=0.2350 lệch +0.0683 so với tau*=0.1667 (cao hơn); chi phí Test 3643.0 so với 4071.0 tại tau*. R2 cho B=1.181>1, A=-0.0395: PD bị nén so với xác suất thực, đường hiệu chỉnh lệch y=x nên ngưỡng tối ưu thực nghiệm dịch khỏi 1/6.
+MLP: tau_emp=0.1500 lệch -0.0167 so với tau*=0.1667 (thấp hơn); chi phí Test 3262.0 so với 3329.0 tại tau*. R2 cho B=0.972, A=-0.0049: hiệu chỉnh tốt (|B-1|<=0.05) nên lệch nhỏ chủ yếu do mẫu hữu hạn và lưới 0.005.
+Lưu ý: tau* = C_FP/(C_FP+C_FN) chỉ tối ưu khi PD hiệu chỉnh hoàn hảo; sai lệch hiệu chỉnh (R2) và lưới 0.005 làm tau_emp lệch khỏi 1/6, nhưng ngưỡng vẫn chỉ được chọn trên Val.
