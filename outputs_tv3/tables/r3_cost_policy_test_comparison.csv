@@ -1,0 +1,5 @@
+﻿Mô hình,Chiến lược ngưỡng,Ngưỡng tau,TP,FP (Can thiệp nhầm),FN (Vỡ nợ bỏ sót),Tổng chi phí (Test),Chi phí TB / KH,Tỉ lệ can thiệp (%),Tỉ lệ vỡ nợ bỏ sót (%)
+WoE Scorecard Logistic,Lý thuyết tau* = 1/6 (0.1667),0.1667,883,1170,444,3390,0.565,34.22,33.46
+WoE Scorecard Logistic,Tối ưu thực nghiệm Val (tau = 0.1400),0.14,984,1586,343,3301,0.5502,42.83,25.85
+FE Logistic (Z-score),Lý thuyết tau* = 1/6 (0.1667),0.1667,943,1417,384,3337,0.5562,39.33,28.94
+FE Logistic (Z-score),Tối ưu thực nghiệm Val (tau = 0.1800),0.18,887,1199,440,3399,0.5665,34.77,33.16

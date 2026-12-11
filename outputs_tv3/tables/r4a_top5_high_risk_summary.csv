@@ -1,0 +1,6 @@
+﻿Hạng rủi ro,Chỉ số mẫu (Test),Nhãn thực tế,Điểm Scorecard,PD dự báo,Lý do 1 (kéo tụt nhiều nhất),Lý do 2,Lý do 3
+1,1340,1,448.77,0.7907,PAY_0 = [>=2] Chậm >=2 tháng (lệch -44.7đ),TOTAL_DELAY_MONTHS = >= 4 tháng chậm (lệch -20.3đ),MAX_DELAY_MONTHS = >= 2 (Chậm >=2T) (lệch -13.5đ)
+2,5146,1,448.77,0.7907,PAY_0 = [>=2] Chậm >=2 tháng (lệch -44.7đ),TOTAL_DELAY_MONTHS = >= 4 tháng chậm (lệch -20.3đ),MAX_DELAY_MONTHS = >= 2 (Chậm >=2T) (lệch -13.5đ)
+3,77,0,449.69,0.7854,PAY_0 = [>=2] Chậm >=2 tháng (lệch -44.7đ),TOTAL_DELAY_MONTHS = >= 4 tháng chậm (lệch -20.3đ),MAX_DELAY_MONTHS = >= 2 (Chậm >=2T) (lệch -13.5đ)
+4,3294,0,449.69,0.7854,PAY_0 = [>=2] Chậm >=2 tháng (lệch -44.7đ),TOTAL_DELAY_MONTHS = >= 4 tháng chậm (lệch -20.3đ),MAX_DELAY_MONTHS = >= 2 (Chậm >=2T) (lệch -13.5đ)
+5,3488,1,450.05,0.7833,PAY_0 = [>=2] Chậm >=2 tháng (lệch -44.7đ),TOTAL_DELAY_MONTHS = >= 4 tháng chậm (lệch -20.3đ),MAX_DELAY_MONTHS = >= 2 (Chậm >=2T) (lệch -13.5đ)

@@ -1,0 +1,16 @@
+﻿Hạng rủi ro,Chỉ số mẫu (Test),Điểm Scorecard,Thứ tự lý do,Đặc trưng,Nhóm giá trị,Điểm thành phần (biến),Mức kéo tụt so với nhóm tốt nhất
+1,1340,448.77,1,PAY_0,[>=2] Chậm >=2 tháng,-33.89,-44.68
+1,1340,448.77,2,TOTAL_DELAY_MONTHS,>= 4 tháng chậm,-14.42,-20.27
+1,1340,448.77,3,MAX_DELAY_MONTHS,>= 2 (Chậm >=2T),-7.63,-13.47
+2,5146,448.77,1,PAY_0,[>=2] Chậm >=2 tháng,-33.89,-44.68
+2,5146,448.77,2,TOTAL_DELAY_MONTHS,>= 4 tháng chậm,-14.42,-20.27
+2,5146,448.77,3,MAX_DELAY_MONTHS,>= 2 (Chậm >=2T),-7.63,-13.47
+3,77,449.69,1,PAY_0,[>=2] Chậm >=2 tháng,-33.89,-44.68
+3,77,449.69,2,TOTAL_DELAY_MONTHS,>= 4 tháng chậm,-14.42,-20.27
+3,77,449.69,3,MAX_DELAY_MONTHS,>= 2 (Chậm >=2T),-7.63,-13.47
+4,3294,449.69,1,PAY_0,[>=2] Chậm >=2 tháng,-33.89,-44.68
+4,3294,449.69,2,TOTAL_DELAY_MONTHS,>= 4 tháng chậm,-14.42,-20.27
+4,3294,449.69,3,MAX_DELAY_MONTHS,>= 2 (Chậm >=2T),-7.63,-13.47
+5,3488,450.05,1,PAY_0,[>=2] Chậm >=2 tháng,-33.89,-44.68
+5,3488,450.05,2,TOTAL_DELAY_MONTHS,>= 4 tháng chậm,-14.42,-20.27
+5,3488,450.05,3,MAX_DELAY_MONTHS,>= 2 (Chậm >=2T),-7.63,-13.47

@@ -1,0 +1,4 @@
+﻿Tập đặc trưng,Số chiều (sau One-hot),ROC-AUC (Val) Trung bình,Độ lệch chuẩn (5 seeds),Gini
+(i) Đặc trưng gốc (One-hot),26,0.7164,0.00031,0.4329
+(ii) Gốc + Đặc trưng mới (One-hot),39,0.7468,0.00109,0.4937
+(iii) Sau chọn lọc IV Top-12,12,0.7399,0.00073,0.4798
