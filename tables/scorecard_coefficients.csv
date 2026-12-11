@@ -1,0 +1,10 @@
+﻿variable,coef,iv,sign_ok,expected_sign
+LIMIT_BAL,-0.3861168890623046,0.16523517310481897,True,coef <= 0 (WoE = ln(%good/%bad))
+PAY_AMT1,-0.17669302951327995,0.1193875352425173,True,coef <= 0 (WoE = ln(%good/%bad))
+PAY_0,-0.4807049570726936,0.6858910321725386,True,coef <= 0 (WoE = ln(%good/%bad))
+UTIL_1,-0.2913826954524783,0.04645166942987489,True,coef <= 0 (WoE = ln(%good/%bad))
+UTIL_AVG_6M,-0.0734595122656065,0.05871159829932655,True,coef <= 0 (WoE = ln(%good/%bad))
+PAY_RATIO_1,-0.216416418067708,0.11468571965574426,True,coef <= 0 (WoE = ln(%good/%bad))
+TOTAL_DELAY_MONTHS,-0.15940450576054022,0.785698221140287,True,coef <= 0 (WoE = ln(%good/%bad))
+MAX_DELAY_MONTHS,-0.4330534221290588,0.7310870637444145,True,coef <= 0 (WoE = ln(%good/%bad))
+DEBT_TREND_6M,-0.39708466549961097,0.0643006099770905,True,coef <= 0 (WoE = ln(%good/%bad))
