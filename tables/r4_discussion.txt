@@ -1,0 +1,7 @@
+5 khách hàng Test có PD cao nhất (cùng PD=0.649 do rơi vào bin xấu nhất của thẻ điểm) bị mất điểm chủ yếu ở Tình trạng trễ hạn tháng gần nhất (127.7), Mức trễ hạn cao nhất (116.0); đây là các biến hành vi trả nợ/hạn mức, phù hợp trực giác nghiệp vụ.
+Tỉ lệ trùng top-3 giữa thẻ điểm và MLP (gradient×input) là 66.67%; mức trùng này cho thấy hai cách giải thích thống nhất một phần nhưng không hoàn toàn do thẻ điểm dùng WoE còn MLP dùng giá trị thô đã chuẩn hoá.
+Logistic: AUC tổng 0.7352 → 0.7365 sau khi bỏ thuộc tính nhạy cảm; demographic parity diff 0.1105 → 0.0277, equal opportunity diff 0.0507 → 0.0082.
+MLP: AUC tổng 0.7840 → 0.7840 sau khi bỏ thuộc tính nhạy cảm; demographic parity diff 0.1633 → 0.0590, equal opportunity diff 0.1089 → 0.0241.
+Proxy còn lại với SEX: lớn nhất là PAY_2 (|r|=0.0836), cho thấy bỏ cột nhạy cảm không xoá hết thông tin gián tiếp.
+Proxy còn lại với MARRIAGE: lớn nhất là LIMIT_BAL (|r|=0.1168), cho thấy bỏ cột nhạy cảm không xoá hết thông tin gián tiếp.
+Proxy còn lại với AGE: lớn nhất là EDUCATION_3 (|r|=0.2448), cho thấy bỏ cột nhạy cảm không xoá hết thông tin gián tiếp.
