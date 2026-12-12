@@ -1,0 +1,2 @@
+﻿model_a,model_b,auc_a,auc_b,diff_obs,diff_mean,ci_low,ci_high,p_value,n_boot,selection
+MLP,Logistic (biến mới),0.7833573426267817,0.7719110940674603,0.011446248559321415,0.011469286031396837,0.000924114560210626,0.02219161012670222,0.026,1000,2 mô hình AUC Test cao nhất

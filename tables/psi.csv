@@ -1,0 +1,7 @@
+﻿variable,kind,source_model,psi,interpretation,n_bins
+PD,PD,MLP,0.0021905028347102787,ổn định (<0.1),10
+TOTAL_DELAY_MONTHS,feature,-,0.00048458620516236774,ổn định (<0.1),10
+MAX_DELAY_MONTHS,feature,-,0.0006899880168273503,ổn định (<0.1),10
+PAY_0,feature,-,0.0008235177744244481,ổn định (<0.1),10
+PAY_AMT2,feature,-,0.003053505702288986,ổn định (<0.1),10
+LIMIT_BAL,feature,-,0.0013104282284307322,ổn định (<0.1),10

@@ -1,0 +1,7 @@
+﻿error_type,reason_group,count
+FN,Sử dụng hạn mức cao,3
+FN,Dư nợ tăng gần đây,1
+FN,Thanh toán thấp,1
+FP,Lịch sử trễ hạn,3
+FP,Sử dụng hạn mức cao,1
+FP,Thanh toán thấp,1
