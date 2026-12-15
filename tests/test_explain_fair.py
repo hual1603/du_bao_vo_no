@@ -120,6 +120,27 @@ def test_gradient_input_linear_network_matches_manual() -> None:
     assert np.allclose(contributions, manual, atol=1e-8)
     assert np.allclose(contributions.sum(axis=1) + b, logit, atol=1e-8)
 
+    # Mạng 2 tầng (có tầng ẩn tanh để trơn): khớp sai phân hữu hạn.
+    W1 = rng.normal(scale=0.5, size=(5, 4))
+    b1 = rng.normal(scale=0.2, size=5)
+    W2 = rng.normal(scale=0.5, size=(1, 5))
+    b2 = np.array([0.1])
+    params2 = [[W1, b1], [W2, b2]]
+    act = np.tanh
+    d_act = lambda z: 1.0 - np.tanh(z) ** 2  # noqa: E731
+    contrib2 = ef.mlp_logit_input_gradient(X, params2, act=act, d_act=d_act)
+    eps = 1e-6
+    num_grad = np.zeros_like(X)
+    for j in range(X.shape[1]):
+        Xp = X.copy()
+        Xm = X.copy()
+        Xp[:, j] += eps
+        Xm[:, j] -= eps
+        lp = (act(Xp @ W1.T + b1) @ W2.T + b2).ravel()
+        lm = (act(Xm @ W1.T + b1) @ W2.T + b2).ravel()
+        num_grad[:, j] = (lp - lm) / (2.0 * eps)
+    assert np.allclose(contrib2, X * num_grad, atol=1e-6)
+
 
 def test_permutation_importance_signal_and_noise() -> None:
     """Mục đích: permutation importance phân biệt biến quyết định và nhiễu.
@@ -218,9 +239,34 @@ def test_drop_sensitive_columns_removes_all_one_hot() -> None:
     assert kept == ["LIMIT_BAL", "EDUCATION_2", "EDUCATION_3", "PAY_0"]
     assert len(columns) - len(kept) == 4
     assert not any(
-        c.upper() == "AGE" or c.upper().startswith(("SEX_", "MARRIAGE_"))
+        c.upper() in {"SEX", "MARRIAGE", "AGE"}
+        or c.upper().startswith(("SEX_", "MARRIAGE_", "AGE_"))
         for c in kept
     )
+    # Cột thô chưa one-hot cũng phải bị loại.
+    kept_raw = ef.drop_sensitive_columns(["LIMIT_BAL", "SEX", "MARRIAGE", "AGE", "PAY_0"])
+    assert kept_raw == ["LIMIT_BAL", "PAY_0"]
+
+
+def test_proxy_correlations_uses_eta_for_marriage_invariant_to_relabeling() -> None:
+    """Mục đích: proxy với MARRIAGE dùng correlation ratio eta, bất biến đổi mã số."""
+    X_after = pd.DataFrame({"x": [1.0, 1.0, 10.0, 10.0, 2.0, 2.0]})
+    sens_a = pd.DataFrame(
+        {
+            "SEX": [1, 2, 1, 2, 1, 2],
+            "MARRIAGE": [1, 1, 2, 2, 3, 3],
+            "AGE": [25, 30, 35, 40, 45, 50],
+        }
+    )
+    sens_b = sens_a.copy()
+    sens_b["MARRIAGE"] = sens_b["MARRIAGE"].replace({1: 3, 2: 1, 3: 2})
+    pa = ef.proxy_correlations(X_after, sens_a)
+    pb = ef.proxy_correlations(X_after, sens_b)
+    ma = pa[pa["sensitive"] == "MARRIAGE"].iloc[0]
+    mb = pb[pb["sensitive"] == "MARRIAGE"].iloc[0]
+    assert ma["metric"] == "eta"
+    assert ma["abs_correlation"] == pytest.approx(1.0, abs=1e-12)
+    assert ma["abs_correlation"] == pytest.approx(mb["abs_correlation"], abs=1e-12)
 
 
 def test_group_without_positive_returns_nan_and_warns() -> None:

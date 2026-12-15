@@ -12,7 +12,7 @@ Test (SSM chỉ là thống kê mô tả/hiệu chỉnh, không dùng để ch�
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
@@ -20,7 +20,6 @@ import numpy as np
 import pandas as pd
 
 SEED_BASE: int = 2026
-TARGET: str = "default payment next month"
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +100,7 @@ def _validate_pd_y(
         raise ValueError("Y chỉ được nhận giá trị 0 hoặc 1")
 
     if n is not None:
-        if not isinstance(n, (int, np.integer)) or int(n) < 0:
+        if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or int(n) < 0:
             raise ValueError("n phải là số nguyên >= 0")
         if pd_arr.size < 2 * int(n) + 1:
             raise ValueError(
@@ -128,14 +127,25 @@ def sorting_smoothing(
     ``P_i = mean(Y[i-n : i+n])`` với ``i = n, ..., N-n-1``; do đó có đúng
     ``N - 2n`` điểm sau làm trơn.
     """
-    pd_arr, y_arr = _validate_pd_y(pd_values, y_values, n=int(n))
+    pd_arr, y_arr = _validate_pd_y(pd_values, y_values, n=n)
     n = int(n)
-    # lexsort: khóa cuối (PD) là khóa chính, Y là khóa phụ.
+    # lexsort: khóa cuối (PD) là khóa chính, Y là khóa phụ để order/y_sorted bất biến.
+    # Để tránh rò rỉ nhãn Y vào thứ tự khi PD trùng nhau, thay Y trong từng nhóm
+    # PD bằng nhau bằng trung bình nhóm trước khi trượt cửa sổ 2n+1.
     order = np.lexsort((y_arr, pd_arr))
     pd_sorted = pd_arr[order]
     y_sorted = y_arr[order]
 
-    cumsum = np.concatenate(([0.0], np.cumsum(y_sorted, dtype=float)))
+    y_eff = y_sorted.astype(float).copy()
+    if len(pd_sorted) > 1:
+        change = np.flatnonzero(np.diff(pd_sorted) != 0) + 1
+        starts = np.concatenate(([0], change))
+        ends = np.concatenate((change, [len(pd_sorted)]))
+        for s, e in zip(starts, ends):
+            if e - s > 1:
+                y_eff[s:e] = float(np.mean(y_sorted[s:e]))
+
+    cumsum = np.concatenate(([0.0], np.cumsum(y_eff, dtype=float)))
     centers = np.arange(n, len(y_sorted) - n, dtype=int)
     p_smoothed = (
         cumsum[centers + n + 1] - cumsum[centers - n]
@@ -234,15 +244,19 @@ def quantile_reliability(
 ) -> pd.DataFrame:
     """Chia PD thành các bin phân vị và tính mean(PD), mean(Y) từng bin."""
     pd_arr, y_arr = _validate_pd_y(pd_values, y_values)
-    if not isinstance(n_bins, (int, np.integer)) or int(n_bins) < 1:
+    if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or int(n_bins) < 1:
         raise ValueError("n_bins phải là số nguyên >= 1")
     n_bins = int(n_bins)
 
-    probs = np.linspace(0.0, 1.0, n_bins + 1)
-    edges = np.unique(np.quantile(pd_arr, probs))
-    if edges.size <= 1:
+    unique_vals = np.unique(pd_arr)
+    if unique_vals.size <= 1:
         bin_ids = np.zeros(len(pd_arr), dtype=int)
+    elif unique_vals.size <= n_bins:
+        midpoints = 0.5 * (unique_vals[:-1] + unique_vals[1:])
+        bin_ids = np.digitize(pd_arr, midpoints)
     else:
+        probs = np.linspace(0.0, 1.0, n_bins + 1)
+        edges = np.unique(np.quantile(pd_arr, probs))
         internal_edges = edges[1:-1]
         bin_ids = np.digitize(pd_arr, internal_edges)
 
@@ -273,8 +287,8 @@ def evaluate_pd(
     model_name: str = "model",
 ) -> SSMMetrics:
     """Chạy SSM, hồi quy, Brier và reliability cho một vector PD trên Test."""
-    pd_arr, y_arr = _validate_pd_y(pd_values, y_values, n=int(n))
-    ssm_result = sorting_smoothing(pd_arr, y_arr, n=int(n))
+    pd_arr, y_arr = _validate_pd_y(pd_values, y_values, n=n)
+    ssm_result = sorting_smoothing(pd_arr, y_arr, n=n)
     fit = linear_regression_manual(ssm_result.pd_centers, ssm_result.p_smoothed)
 
     brier_pd = brier_score(pd_arr, y_arr)
@@ -395,7 +409,7 @@ def build_comments(metrics_list: Sequence[SSMMetrics]) -> List[str]:
             "Lưu ý: R² của SSM đo mức hiệu chỉnh/đơn điệu của PD, không thay thế "
             "AUC; Brier càng thấp và B càng gần 1 thì PD càng đáng tin."
         )
-    return comments[:3]
+    return comments
 
 
 # ---------------------------------------------------------------------------

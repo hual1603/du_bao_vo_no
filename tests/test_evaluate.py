@@ -211,8 +211,8 @@ def test_error_analysis_exactly_five_fp_and_fn() -> None:
     y = np.r_[np.zeros(100, dtype=int), np.ones(100, dtype=int)]
     rng = np.random.default_rng(1)
     scores = np.r_[
-        np.r_[np.full(10, 0.9), rng.uniform(0.0, 0.45, 90)],
-        np.r_[np.full(10, 0.1), rng.uniform(0.55, 1.0, 90)],
+        np.r_[np.linspace(0.6, 0.99, 10), rng.uniform(0.0, 0.45, 90)],
+        np.r_[np.linspace(0.01, 0.4, 10), rng.uniform(0.55, 1.0, 90)],
     ]
     df = pd.DataFrame(
         {
@@ -244,10 +244,24 @@ def test_error_analysis_exactly_five_fp_and_fn() -> None:
     assert np.all(fp["score"].to_numpy() >= 0.5)
     assert np.all(fn["y_true"].to_numpy() == 1)
     assert np.all(fn["score"].to_numpy() < 0.5)
-    assert np.all(np.diff(fp["confidence"].to_numpy()) <= 1e-12)
-    assert np.all(np.diff(fn["confidence"].to_numpy()) <= 1e-12)
+    assert np.all(np.diff(fp["confidence"].to_numpy()) < 0.0)
+    assert np.all(np.diff(fn["confidence"].to_numpy()) < 0.0)
     assert int(groups["count"].sum()) == 10
     assert not groups.empty
+
+
+def test_select_threshold_on_val_minimizes_cost() -> None:
+    """Mục đích: kiểm tra select_threshold_on_val chọn ngưỡng tối thiểu hoá chi phí."""
+    y_val = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+    p_val = np.array([0.05, 0.10, 0.15, 0.20, 0.60, 0.70, 0.80, 0.90])
+    sel = ev.select_threshold_on_val(y_val, p_val, c_fp=1.0, c_fn=5.0, kind="probability")
+    assert 0.20 < sel.tau <= 0.60
+    assert sel.min_cost == pytest.approx(0.0, abs=1e-12)
+
+    m_val = np.array([-5.0, -3.0, -1.0, -0.5, 2.0, 3.0, 4.0, 5.0])
+    sel_m = ev.select_threshold_on_val(y_val, m_val, c_fp=1.0, c_fn=5.0, kind="margin")
+    assert -0.5 < sel_m.tau <= 2.0
+    assert sel_m.min_cost == pytest.approx(0.0, abs=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -310,56 +324,65 @@ def test_run_final_eval_smoke_and_blocks_second_call(tmp_path: Path) -> None:
         return original_loader(*args, **kwargs)
 
     mod._load_data_bundle = spy_loader  # type: ignore[assignment]
-    start = time.time()
-    result = mod.run_final_eval(
-        data_path=DATA_PATH,
-        outdir=tmp_path,
-        group_g=1,
-        n_boot=1000,
-        max_rows=2000,
-        logistic_epochs=300,
-        woe_epochs=500,
-        mlp_epochs=8,
-        perceptron_epochs=5,
-        verbose=False,
-    )
-    elapsed = time.time() - start
-
-    summary = result["summary"]
-    assert len(summary) == 7
-    assert set(summary["model"]) == {
-        "Majority baseline",
-        "Logistic (biến gốc)",
-        "Logistic (biến mới)",
-        "Logistic WoE",
-        "PLA",
-        "Pocket",
-        "MLP",
-    }
-    majority = summary[summary["model"] == "Majority baseline"].iloc[0]
-    assert majority["auc"] == pytest.approx(0.5, abs=1e-12)
-    assert majority["recall"] == pytest.approx(0.0, abs=1e-12)
-    assert (summary["bootstrap_n"] == 1000).all()
-    assert np.all(np.isfinite(summary["auc"].to_numpy()))
-
-    for rel in (
-        "tables/test_summary.csv",
-        "tables/errors_10.csv",
-        "tables/psi.csv",
-        "figures/roc_all.png",
-        "figures/bootstrap_diff.png",
-    ):
-        assert (tmp_path / rel).exists(), rel
-
-    assert calls["n"] == 1
-    with pytest.raises(RuntimeError):
-        mod.run_final_eval(
+    try:
+        start = time.time()
+        result = mod.run_final_eval(
             data_path=DATA_PATH,
             outdir=tmp_path,
             group_g=1,
             n_boot=1000,
             max_rows=2000,
+            logistic_epochs=300,
+            woe_epochs=500,
+            mlp_epochs=8,
+            perceptron_epochs=5,
             verbose=False,
         )
-    assert calls["n"] == 1
-    assert elapsed < 30.0
+        elapsed = time.time() - start
+
+        summary = result["summary"]
+        assert len(summary) == 7
+        assert set(summary["model"]) == {
+            "Majority baseline",
+            "Logistic (biến gốc)",
+            "Logistic (biến mới)",
+            "Logistic WoE",
+            "PLA",
+            "Pocket",
+            "MLP",
+        }
+        majority = summary[summary["model"] == "Majority baseline"].iloc[0]
+        assert majority["auc"] == pytest.approx(0.5, abs=1e-12)
+        assert majority["recall"] == pytest.approx(0.0, abs=1e-12)
+        assert (summary["bootstrap_n"] == 1000).all()
+        assert np.all(np.isfinite(summary["auc"].to_numpy()))
+        margin_rows = summary[summary["kind"] == "margin"]
+        assert margin_rows["log_loss"].isna().all()
+        assert margin_rows["brier"].isna().all()
+
+        for rel in (
+            "tables/test_summary.csv",
+            "tables/bootstrap_paired.csv",
+            "tables/errors_10.csv",
+            "tables/error_groups.csv",
+            "tables/psi.csv",
+            "figures/roc_all.png",
+            "figures/bootstrap_diff.png",
+        ):
+            assert (tmp_path / rel).exists(), rel
+
+        assert calls["n"] == 1
+        with pytest.raises(RuntimeError):
+            mod.run_final_eval(
+                data_path=DATA_PATH,
+                outdir=tmp_path,
+                group_g=1,
+                n_boot=1000,
+                max_rows=2000,
+                verbose=False,
+            )
+        assert calls["n"] == 1
+        assert elapsed < 30.0
+    finally:
+        mod._load_data_bundle = original_loader  # type: ignore[assignment]
+        mod._reset_eval_state()

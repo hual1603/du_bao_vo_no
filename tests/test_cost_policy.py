@@ -37,12 +37,19 @@ def test_theoretical_threshold_exact_one_sixth() -> None:
     Kỳ vọng: 1/6 với C_FP=1, C_FN=5; so sánh cả Fraction và atol=1e-12.
     """
     tau = cp.theoretical_threshold(c_fp=1.0, c_fn=5.0)
-    assert tau == pytest.approx(1.0 / 6.0, abs=1e-12)
-    assert Fraction(1, 6) == Fraction(1, 1 + 5)
+    assert tau == pytest.approx(float(Fraction(1, 6)), abs=1e-12)
     # Đổi trọng số: C_FP=2, C_FN=3 -> 2/5.
     assert cp.theoretical_threshold(c_fp=2.0, c_fn=3.0) == pytest.approx(
-        Fraction(2, 5), abs=1e-12
+        float(Fraction(2, 5)), abs=1e-12
     )
+    # build_comments không hardcode 1/6 và không cắt cụt khi có 3 mô hình.
+    res = {
+        f"M{i}": {"tau_emp": 0.4, "cost_emp": 100.0, "cost_star": 105.0}
+        for i in range(3)
+    }
+    comments = cp.build_comments(res, tau_star=0.4)
+    assert len(comments) == 4
+    assert all("1/6" not in c for c in comments)
 
 
 def test_cost_matches_bruteforce_on_20_samples() -> None:

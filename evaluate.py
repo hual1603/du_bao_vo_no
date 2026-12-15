@@ -352,8 +352,8 @@ def select_threshold_on_val(
         raise ValueError("C_FP và C_FN phải hữu hạn")
     if c_fp < 0.0 or c_fn < 0.0 or c_fp + c_fn <= 0.0:
         raise ValueError("C_FP, C_FN phải >= 0 và C_FP + C_FN > 0")
-    if int(np.sum(y == 1)) == 0:
-        raise ValueError("Val không có mẫu dương (Y=1): không thể chọn ngưỡng")
+    if int(np.sum(y == 1)) == 0 or int(np.sum(y == 0)) == 0:
+        raise ValueError("Val phải có đủ cả hai lớp (Y=0 và Y=1) để chọn ngưỡng")
 
     if kind not in {"probability", "margin", "auto"}:
         raise ValueError("kind phải là 'probability', 'margin' hoặc 'auto'")
@@ -361,7 +361,7 @@ def select_threshold_on_val(
         kind = "probability" if np.all((s >= 0.0) & (s <= 1.0)) else "margin"
 
     if kind == "probability":
-        grid = np.linspace(0.0, 1.0, 201)
+        grid = np.r_[np.linspace(0.0, 1.0, 201), np.nextafter(1.0, np.inf)]
     else:
         lo = float(np.min(s))
         hi = float(np.max(s))
@@ -473,8 +473,8 @@ def paired_bootstrap_auc_diff(
         idx = _bootstrap_indices(y, rng)
         samples[k] = auc_score(y[idx], a[idx]) - auc_score(y[idx], b[idx])
     lo, hi = np.percentile(samples, [100.0 * alpha / 2.0, 100.0 * (1.0 - alpha / 2.0)])
-    p_low = float(np.mean(samples <= 0.0))
-    p_high = float(np.mean(samples >= 0.0))
+    p_low = float((np.sum(samples <= 0.0) + 1.0) / (n_boot + 1.0))
+    p_high = float((np.sum(samples >= 0.0) + 1.0) / (n_boot + 1.0))
     p_value = float(min(1.0, 2.0 * min(p_low, p_high)))
     return PairedBootstrapResult(
         diff=float(diff),
@@ -492,7 +492,7 @@ def paired_bootstrap_auc_diff(
 # ---------------------------------------------------------------------------
 
 
-def _finite_array(values: Iterable[float], name: str) -> np.ndarray:
+def _finite_array(values: Iterable[float], name: str) -> Tuple[np.ndarray, float]:
     arr = np.asarray(values, dtype=float).ravel()
     if arr.size == 0:
         raise ValueError(f"{name} rỗng")
@@ -502,18 +502,14 @@ def _finite_array(values: Iterable[float], name: str) -> np.ndarray:
     return arr, float(np.median(finite))
 
 
-def population_stability_index(
+def _psi_with_bin_count(
     train_values: Iterable[float],
     test_values: Iterable[float],
     n_bins: int = 10,
     eps: float = 1e-6,
-) -> float:
-    """PSI = sum (p_test - p_train) * ln(p_test / p_train), 10 bin quantile Train.
-
-    Bin rỗng được làm trơn ``eps`` nên không bao giờ ``inf``. Giá trị trả về
-    luôn >= 0 (sai số làm tròn được kẹp).
-    """
-    if not isinstance(n_bins, (int, np.integer)) or int(n_bins) < 1:
+) -> Tuple[float, int]:
+    """Tính PSI và số bin thực tế sau khi loại trùng biên."""
+    if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or int(n_bins) < 1:
         raise ValueError("n_bins phải là số nguyên >= 1")
     n_bins = int(n_bins)
     if eps <= 0.0:
@@ -523,16 +519,35 @@ def population_stability_index(
     train = np.where(np.isfinite(train), train, fill)
     test = np.where(np.isfinite(test), test, fill)
 
-    edges = np.unique(np.quantile(train, np.linspace(0.0, 1.0, n_bins + 1)[1:-1]))
+    raw_edges = np.unique(np.quantile(train, np.linspace(0.0, 1.0, n_bins + 1)[1:-1]))
+    # Loại biên == min(train) để tránh bin 0 luôn rỗng dưới np.digitize(..., right=False).
+    edges = raw_edges[raw_edges > float(np.min(train))]
     if edges.size == 0:
-        return 0.0
-    k = edges.size + 1
+        return 0.0, 1
+    k = int(edges.size + 1)
     tr_counts = np.bincount(np.digitize(train, edges), minlength=k).astype(float)
     te_counts = np.bincount(np.digitize(test, edges), minlength=k).astype(float)
-    tr_pct = (tr_counts + eps) / (tr_counts.sum() + eps * k)
-    te_pct = (te_counts + eps) / (te_counts.sum() + eps * k)
+    tr_pct = np.clip(tr_counts / tr_counts.sum(), eps, None)
+    tr_pct = tr_pct / tr_pct.sum()
+    te_pct = np.clip(te_counts / te_counts.sum(), eps, None)
+    te_pct = te_pct / te_pct.sum()
     psi_val = float(np.sum((te_pct - tr_pct) * np.log(te_pct / tr_pct)))
-    return float(max(0.0, psi_val))
+    return float(max(0.0, psi_val)), k
+
+
+def population_stability_index(
+    train_values: Iterable[float],
+    test_values: Iterable[float],
+    n_bins: int = 10,
+    eps: float = 1e-6,
+) -> float:
+    """PSI = sum (p_test - p_train) * ln(p_test / p_train), bin quantile Train.
+
+    Bin rỗng được làm trơn tỷ lệ ``eps`` nên không bao giờ ``inf``. Giá trị trả
+    về luôn >= 0 (sai số làm tròn được kẹp).
+    """
+    psi_val, _ = _psi_with_bin_count(train_values, test_values, n_bins=n_bins, eps=eps)
+    return psi_val
 
 
 def psi_interpretation(psi_value: float) -> str:
@@ -645,9 +660,17 @@ def analyze_errors(
             rec["reason_group"] = _reason_group(row_feat, limit_median)
             rows.append(rec)
 
+    expected_cols = (
+        ["customer_id", "error_type", "rank", "y_true", "score", "tau", "confidence"]
+        + list(main_features)
+        + ["reason_group", "group_count"]
+    )
+    if not rows:
+        return (
+            pd.DataFrame(columns=expected_cols),
+            pd.DataFrame(columns=["error_type", "reason_group", "count"]),
+        )
     errors = pd.DataFrame(rows)
-    if errors.empty:
-        return errors, pd.DataFrame(columns=["error_type", "reason_group", "count"])
 
     counts = (
         errors.groupby(["error_type", "reason_group"], as_index=False)
@@ -728,30 +751,19 @@ def _stratified_split_indices(
     y_values: Sequence[int] | np.ndarray,
     seed: int,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Chia phân tầng 60/20/20 theo từng lớp, cố định seed."""
+    """Chia phân tầng 60/20/20 khớp hoàn toàn với data_prep.py và R1–R4."""
+    from sklearn.model_selection import train_test_split
+
     y = _to01(y_values)
-    rng = np.random.default_rng(int(seed))
-    train_parts: List[np.ndarray] = []
-    val_parts: List[np.ndarray] = []
-    test_parts: List[np.ndarray] = []
-    for cls in np.unique(y):
-        idx = np.flatnonzero(y == cls)
-        rng.shuffle(idx)
-        n_cls = idx.size
-        n_train = int(round(0.6 * n_cls))
-        n_val = int(round(0.2 * n_cls))
-        if n_cls >= 3:
-            n_train = min(max(n_train, 1), n_cls - 2)
-            n_val = min(max(n_val, 1), n_cls - n_train - 1)
-        train_parts.append(idx[:n_train])
-        val_parts.append(idx[n_train : n_train + n_val])
-        test_parts.append(idx[n_train + n_val :])
-    train_idx = np.concatenate(train_parts)
-    val_idx = np.concatenate(val_parts)
-    test_idx = np.concatenate(test_parts)
-    rng.shuffle(train_idx)
-    rng.shuffle(val_idx)
-    rng.shuffle(test_idx)
+    idx_all = np.arange(y.size, dtype=int)
+    if y.size < 6:
+        raise ValueError("Chia dữ liệu rỗng: cần thêm mẫu")
+    train_idx, rest_idx, _, y_rest = train_test_split(
+        idx_all, y, test_size=0.4, stratify=y, random_state=int(seed)
+    )
+    val_idx, test_idx = train_test_split(
+        rest_idx, test_size=0.5, stratify=y_rest, random_state=int(seed)
+    )
     if train_idx.size == 0 or val_idx.size == 0 or test_idx.size == 0:
         raise ValueError("Chia dữ liệu rỗng: cần thêm mẫu")
     return train_idx, val_idx, test_idx
@@ -1172,7 +1184,6 @@ def run_final_eval(
             "run_final_eval đã dùng Test trong tiến trình này; "
             "không được gọi lại để tránh rò rỉ dữ liệu."
         )
-    _EVAL_STATE["consumed"] = True
 
     seed_used = SEED_BASE + int(group_g) if seed is None else int(seed)
     outdir = Path(outdir)
@@ -1215,7 +1226,7 @@ def run_final_eval(
     )
 
     # 2) Logistic biến gốc.
-    fn, w, b, names = _fit_logistic(
+    fn, w, _, names = _fit_logistic(
         df_tr, df_val, base_cols, y_tr, y_val, seed_used, logistic_epochs
     )
     artifacts.append(
@@ -1231,7 +1242,7 @@ def run_final_eval(
     )
 
     # 3) Logistic biến mới.
-    fn, w, b, names = _fit_logistic(
+    fn, w, _, names = _fit_logistic(
         df_tr, df_val, new_cols, y_tr, y_val, seed_used, logistic_epochs
     )
     artifacts.append(
@@ -1247,7 +1258,7 @@ def run_final_eval(
     )
 
     # 4) Logistic WoE.
-    fn, w, names, spec, woe_model = _fit_woe(df_tr, y_tr, seed_used, woe_epochs)
+    fn, w, names, _, _ = _fit_woe(df_tr, y_tr, seed_used, woe_epochs)
     artifacts.append(
         ModelArtifacts(
             name="Logistic WoE",
@@ -1308,7 +1319,8 @@ def run_final_eval(
                 y_val, art.val_score, c_fp=c_fp, c_fn=c_fn, kind=art.kind
             ).tau
 
-    # Test: chấm đúng một lần cho tất cả mô hình.
+    # Test: khoá trạng thái ngay trước khi chạm Test, chấm đúng một lần.
+    _EVAL_STATE["consumed"] = True
     for art in artifacts:
         art.test_score = np.asarray(art.score_fn(df_te), dtype=float).ravel()
         if art.test_score.size != y_te.size:
@@ -1324,8 +1336,14 @@ def run_final_eval(
         art.test_auc = float(auc_val)
         gini_val = gini_from_auc(auc_val)
         ks_val = ks_statistic(y_te, score)
-        p_bad = score if art.kind == "probability" else _sigmoid(score)
-        p_bad = np.clip(p_bad, EPS, 1.0 - EPS)
+        if art.kind == "probability":
+            p_bad = np.clip(score, EPS, 1.0 - EPS)
+            ll_val = float(log_loss_score(y_te, p_bad))
+            br_val = float(brier_score(y_te, p_bad))
+        else:
+            # Margin thô (PLA/Pocket) không phải xác suất đã hiệu chỉnh.
+            ll_val = float("nan")
+            br_val = float("nan")
         cls = classification_metrics_at_threshold(y_te, score, art.tau)
         boot = bootstrap_auc_ci(
             y_te, score, n_boot=n_boot, seed=seed_used + 101 * (i + 1)
@@ -1344,8 +1362,8 @@ def run_final_eval(
                 "auc": float(auc_val),
                 "gini": float(gini_val),
                 "ks": float(ks_val),
-                "log_loss": float(log_loss_score(y_te, p_bad)),
-                "brier": float(brier_score(y_te, p_bad)),
+                "log_loss": ll_val,
+                "brier": br_val,
                 "precision": cls["precision"],
                 "recall": cls["recall"],
                 "f1": cls["f1"],
@@ -1366,9 +1384,8 @@ def run_final_eval(
         )
     summary = pd.DataFrame(summary_rows)
 
-    # Top 2 theo AUC Test (chỉ phục vụ so sánh mô tả trong lần đánh giá cuối;
-    # không dùng để fit lại hay đổi ngưỡng đã chốt trên Val).
-    ranked = sorted(artifacts, key=lambda a: a.test_auc, reverse=True)
+    # Chọn Top 2 theo AUC Val (tránh post-hoc selection bias trên Test).
+    ranked = sorted(artifacts, key=lambda a: a.val_auc, reverse=True)
     top2 = ranked[:2]
     paired = paired_bootstrap_auc_diff(
         y_te,
@@ -1400,7 +1417,7 @@ def run_final_eval(
         best_pd_tr = _sigmoid(best_pd_tr)
         best_pd_te = _sigmoid(best_pd_te)
     psi_rows: List[Dict[str, object]] = []
-    psi_pd = population_stability_index(best_pd_tr, best_pd_te, n_bins=10)
+    psi_pd, psi_pd_bins = _psi_with_bin_count(best_pd_tr, best_pd_te, n_bins=10)
     psi_rows.append(
         {
             "variable": "PD",
@@ -1408,13 +1425,13 @@ def run_final_eval(
             "source_model": best.name,
             "psi": float(psi_pd),
             "interpretation": psi_interpretation(psi_pd),
-            "n_bins": 10,
+            "n_bins": int(psi_pd_bins),
         }
     )
     for feat in main_features:
         if feat not in df_tr.columns or feat not in df_te.columns:
             continue
-        psi_feat = population_stability_index(
+        psi_feat, feat_bins = _psi_with_bin_count(
             df_tr[feat].to_numpy(dtype=float),
             df_te[feat].to_numpy(dtype=float),
             n_bins=10,
@@ -1426,7 +1443,7 @@ def run_final_eval(
                 "source_model": "-",
                 "psi": float(psi_feat),
                 "interpretation": psi_interpretation(psi_feat),
-                "n_bins": 10,
+                "n_bins": int(feat_bins),
             }
         )
     psi_df = pd.DataFrame(psi_rows)
@@ -1451,7 +1468,7 @@ def run_final_eval(
                 "ci_high": float(paired.ci_high),
                 "p_value": float(paired.p_value),
                 "n_boot": int(paired.n_boot),
-                "selection": "2 mô hình AUC Test cao nhất",
+                "selection": "2 mô hình AUC Val cao nhất",
             }
         ]
     ).to_csv(
@@ -1520,9 +1537,11 @@ ks = ks_statistic
 logloss = log_loss_score
 brier = brier_score
 psi = population_stability_index
-majority_baseline_scores = lambda y_train, n_samples: np.full(
-    int(n_samples), float(np.mean(_to01(y_train))), dtype=float
-)
+def majority_baseline_scores(
+    y_train: Sequence[int] | np.ndarray, n_samples: int
+) -> np.ndarray:
+    """Trả về vector điểm hằng bằng tỷ lệ vỡ nợ trên Train."""
+    return np.full(int(n_samples), float(np.mean(_to01(y_train))), dtype=float)
 
 
 def main() -> None:

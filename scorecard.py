@@ -193,6 +193,8 @@ def bin_statistics(
 
     Làm trơn bảo đảm WoE hữu hạn khi một bin chỉ chứa một lớp.
     """
+    if smoothing < 0.0:
+        raise ValueError("smoothing phải >= 0")
     x_arr = np.asarray(x, dtype=float).ravel()
     y_arr = np.asarray(y).ravel()
     if x_arr.size != y_arr.size:
@@ -219,15 +221,15 @@ def bin_statistics(
     good_total = float(good_counts.sum())
     bad_total = float(bad_counts.sum())
 
-    if good_total + bad_total == 0.0:
-        pct_good = np.full(k, 100.0 / k)
-        pct_bad = np.full(k, 100.0 / k)
-    else:
-        # Nếu một lớp hoàn toàn vắng mặt, mẫu số vẫn dương nhờ smoothing.
-        good_den = good_total + smoothing * k
-        bad_den = bad_total + smoothing * k
-        pct_good = (good_counts + smoothing) / good_den
-        pct_bad = (bad_counts + smoothing) / bad_den
+    # Nếu một lớp hoàn toàn vắng mặt, mẫu số vẫn dương nhờ smoothing.
+    good_den = good_total + smoothing * k
+    bad_den = bad_total + smoothing * k
+    if good_den <= 0.0 or bad_den <= 0.0:
+        raise ValueError("Mẫu số WoE bằng 0 (cần smoothing > 0 khi có bin thuần)")
+    pct_good = (good_counts + smoothing) / good_den
+    pct_bad = (bad_counts + smoothing) / bad_den
+    if np.any(pct_good <= 0.0) or np.any(pct_bad <= 0.0):
+        raise ValueError("Có bin chứa 0 mẫu good/bad với smoothing = 0")
 
     woe = np.log(pct_good / pct_bad)
     iv_bins = (pct_good - pct_bad) * woe
@@ -641,8 +643,7 @@ def score_from_pd(pd_value: np.ndarray | float) -> np.ndarray:
 def pd_from_score(score: np.ndarray | float) -> np.ndarray:
     """PD = 1 / (1 + exp((Score-Offset)/Factor))."""
     s = np.asarray(score, dtype=float)
-    odds = np.exp((s - OFFSET) / FACTOR)
-    return 1.0 / (1.0 + odds)
+    return sigmoid(-(s - OFFSET) / FACTOR)
 
 
 def build_score_table(
@@ -694,6 +695,10 @@ def summarize_iv(spec: WoESpec) -> pd.DataFrame:
         }
         for name, b in spec.bins.items()
     ]
+    if not rows:
+        return pd.DataFrame(
+            columns=["variable", "iv", "n_bins", "monotonic", "dropped", "note"]
+        )
     return pd.DataFrame(rows).sort_values("iv", ascending=False).reset_index(drop=True)
 
 
@@ -735,7 +740,7 @@ def score_customers(
     for coef, name in zip(w, spec.features):
         z = z + coef * vals[name][0]
     pd_arr = sigmoid(z)
-    total = score_from_pd(pd_arr)
+    total = OFFSET - FACTOR * z
     base_points = float(OFFSET - FACTOR * float(model["b"]))  # type: ignore[arg-type]
 
     rows: List[Dict[str, object]] = []
@@ -787,6 +792,10 @@ def select_three_customers(
     """Chọn 3 khách hàng Test đại diện rủi ro cao/trung bình/thấp theo PD."""
     if len(summary) == 0:
         raise ValueError("Không có khách hàng để chọn")
+    if len(summary) < len(quantiles):
+        raise ValueError(
+            f"Cần ít nhất {len(quantiles)} khách hàng để chọn, nhưng chỉ có {len(summary)}"
+        )
     # Sắp tăng dần: quantile 0.90 là PD cao (rủi ro cao), 0.10 là PD thấp.
     ordered = summary.sort_values("pd", ascending=True).reset_index(drop=True)
     n = len(ordered)
@@ -1019,7 +1028,7 @@ def plot_score_distribution(
     scores = summary["total_score"].to_numpy(dtype=float)
     fig, ax = plt.subplots(figsize=(7.0, 3.8))
     bins = np.linspace(np.min(scores), np.max(scores), 30)
-    ax.hist(scores[y_arr == -1], bins=bins, alpha=0.65, label="Good (-1)", color="#1f77b4")
+    ax.hist(scores[y_arr != 1], bins=bins, alpha=0.65, label="Good (-1)", color="#1f77b4")
     ax.hist(scores[y_arr == 1], bins=bins, alpha=0.65, label="Bad (+1)", color="#d62728")
     ax.set_xlabel("Điểm thẻ")
     ax.set_ylabel("Số khách hàng")
@@ -1132,8 +1141,16 @@ def run_r1_scorecard(
     auc_te = auc_score(y_te, test_result.summary["pd"].to_numpy(dtype=float))
 
     chosen = select_three_customers(test_result.summary)
-    chosen_ids = set(chosen["customer_id"].tolist())
-    detail_three = test_result.detail[test_result.detail["customer_id"].isin(chosen_ids)].copy()
+    chosen_ids = chosen["customer_id"].tolist()
+    order_map = {cid: idx for idx, cid in enumerate(chosen_ids)}
+    detail_three = (
+        test_result.detail[test_result.detail["customer_id"].isin(chosen_ids)]
+        .copy()
+        .assign(_order=lambda d: d["customer_id"].map(order_map))
+        .sort_values("_order", kind="stable")
+        .drop(columns=["_order"])
+        .reset_index(drop=True)
+    )
     summary_three = chosen.copy()
 
     # Lưu bảng

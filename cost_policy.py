@@ -417,23 +417,23 @@ def build_comments(
                 why = (
                     f"R2 cho B={b_val:.3f}>1, A={a_val:+.4f}: PD bị nén so với xác "
                     "suất thực, đường hiệu chỉnh lệch y=x nên ngưỡng tối ưu thực "
-                    "nghiệm dịch khỏi 1/6."
+                    f"nghiệm dịch khỏi tau*={tau_star:.4f}."
                 )
             else:
                 why = (
                     f"R2 cho B={b_val:.3f}<1, A={a_val:+.4f}: PD giãn so với xác "
                     "suất thực, đường hiệu chỉnh lệch y=x nên ngưỡng tối ưu thực "
-                    "nghiệm dịch khỏi 1/6."
+                    f"nghiệm dịch khỏi tau*={tau_star:.4f}."
                 )
             comment = comment + " " + why
         comments.append(comment)
 
     comments.append(
         "Lưu ý: tau* = C_FP/(C_FP+C_FN) chỉ tối ưu khi PD hiệu chỉnh hoàn hảo; "
-        "sai lệch hiệu chỉnh (R2) và lưới 0.005 làm tau_emp lệch khỏi 1/6, "
+        f"sai lệch hiệu chỉnh (R2) và lưới 0.005 làm tau_emp lệch khỏi {tau_star:.4f}, "
         "nhưng ngưỡng vẫn chỉ được chọn trên Val."
     )
-    return comments[:3]
+    return comments
 
 
 def plot_strategy(
@@ -518,7 +518,7 @@ def plot_strategy(
         color="black",
         linestyle=":",
         linewidth=1.8,
-        label=f"tau* = 1/6 = {tau_star:.4f}",
+        label=f"tau* = {tau_star:.4f}",
     )
     ax2.set_xlabel("Ngưỡng tau")
     ax2.set_ylabel(f"Chi phí Val ({c_fn:.0f}*FN + {c_fp:.0f}*FP)")
@@ -719,7 +719,7 @@ def run_r3_cost_policy(
 
     if verbose:
         print("\n=== R3 - COST-SENSITIVE POLICY ===")
-        print(f"C_FN = {c_fn:g} | C_FP = {c_fp:g} | tau* = 1/6 = {tau_star:.6f}")
+        print(f"C_FN = {c_fn:g} | C_FP = {c_fp:g} | tau* = {tau_star:.6f}")
         display_cols = [
             "model",
             "policy",

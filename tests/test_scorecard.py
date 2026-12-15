@@ -339,7 +339,7 @@ def test_rare_bins_are_merged() -> None:
     assert before.min() < 0.05
 
     merged = sc.merge_rare_bins(edges, x, min_bin_frac=0.05)
-    after = np.bincount(np.digitize(x, merged)) / len(x)
+    after = np.bincount(np.digitize(x, merged), minlength=len(merged) + 1) / len(x)
     assert after.min() >= 0.05 - 1e-12
 
 

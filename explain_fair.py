@@ -91,6 +91,8 @@ def reason_codes_for_customer(
     rows = detail[detail["variable"] != "_BASE_"].copy()
     if rows.empty:
         raise ValueError("detail không có dòng biến nào")
+    if rows["variable"].duplicated().any():
+        raise ValueError("detail chứa trùng tên biến (cần lọc đúng một khách hàng)")
     rows["points"] = rows["points"].astype(float)
     rows["max_points"] = rows["variable"].map(max_points).astype(float)
     if rows["max_points"].isna().any():
@@ -108,7 +110,7 @@ def reason_codes_for_customer(
     out["variable_vi"] = out["variable"].map(lambda v: labels.get(v, v))
     out["reason_vi"] = out.apply(
         lambda r: (
-            f"{r['variable_vi']} ({r['bin']}) chỉ đạt {r['points']:.2f}/"
+            f"{r['variable_vi']} = {r['bin']} chỉ đạt {r['points']:.2f}/"
             f"{r['max_points']:.2f} điểm, mất {r['points_lost']:.2f} điểm"
         ),
         axis=1,
@@ -325,9 +327,9 @@ def drop_sensitive_columns(columns: Iterable[str]) -> List[str]:
     for col in columns:
         name = str(col)
         upper = name.upper()
-        if upper == "AGE":
+        if upper in {"SEX", "MARRIAGE", "AGE"}:
             continue
-        if upper.startswith("SEX_") or upper.startswith("MARRIAGE_"):
+        if upper.startswith(("SEX_", "MARRIAGE_", "AGE_")):
             continue
         kept.append(name)
     return kept
@@ -487,14 +489,16 @@ def _train_reason_mlp(
     y_train_pm1: np.ndarray,
     features: Sequence[str],
     seed: int,
-) -> Tuple[List[List[np.ndarray]], np.ndarray, np.ndarray]:
+) -> Tuple[List[List[np.ndarray]], np.ndarray, np.ndarray, np.ndarray]:
     """Train MLP trên đúng bộ biến của thẻ điểm (chỉ dùng Train)."""
     from mlp import d_relu, relu, train_mlp
 
     X = X_train_frame[list(features)].to_numpy(dtype=float)
-    if not np.all(np.isfinite(X)):
-        med = np.nanmedian(X, axis=0)
-        X = np.where(np.isfinite(X), X, med)
+    finite = np.isfinite(X)
+    med = np.nanmedian(np.where(finite, X, np.nan), axis=0)
+    med = np.where(np.isfinite(med), med, 0.0)
+    if not np.all(finite):
+        X = np.where(finite, X, med)
     mean = X.mean(axis=0)
     std = X.std(axis=0)
     std = np.where(std < 1e-12, 1.0, std)
@@ -514,7 +518,7 @@ def _train_reason_mlp(
         lam=1e-3,
         seed=seed,
     )
-    return params, mean, std
+    return params, med, mean, std
 
 
 def _transform_reason_features(
@@ -522,11 +526,13 @@ def _transform_reason_features(
     features: Sequence[str],
     mean: np.ndarray,
     std: np.ndarray,
+    median: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Chuẩn hoá Test bằng mean/std học từ Train cho MLP reason codes."""
+    """Chuẩn hoá Test bằng median/mean/std học từ Train cho MLP reason codes."""
     X = X_frame[list(features)].to_numpy(dtype=float)
+    fill = mean if median is None else median
     if not np.all(np.isfinite(X)):
-        X = np.where(np.isfinite(X), X, mean)
+        X = np.where(np.isfinite(X), X, fill)
     return (X - mean) / std
 
 
@@ -597,9 +603,7 @@ def _build_reason_table(
 def _evaluate_variant(
     model_name: str,
     variant: str,
-    pd_val: np.ndarray,
     pd_test: np.ndarray,
-    y_val: np.ndarray,
     y_test: np.ndarray,
     sex_test: np.ndarray,
     tau: float,
@@ -661,28 +665,62 @@ def _evaluate_variant(
     return rows
 
 
+def _correlation_ratio(categories: np.ndarray, values: np.ndarray) -> float:
+    """Tính correlation ratio eta = sqrt(SS_between / SS_total) cho biến định danh."""
+    x = np.asarray(values, dtype=float)
+    c = np.asarray(categories)
+    ss_tot = float(np.sum((x - np.mean(x)) ** 2))
+    if ss_tot <= 1e-12:
+        return 0.0
+    grand_mean = float(np.mean(x))
+    ss_between = 0.0
+    for cat in np.unique(c):
+        grp = x[c == cat]
+        if grp.size > 0:
+            ss_between += float(grp.size) * (float(np.mean(grp)) - grand_mean) ** 2
+    return float(np.sqrt(np.clip(ss_between / ss_tot, 0.0, 1.0)))
+
+
 def proxy_correlations(
     X_after: pd.DataFrame,
     sensitive: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Tương quan Pearson tuyệt đối giữa đặc trưng còn lại và thuộc tính nhạy cảm."""
+    """Đo mức độ proxy giữa đặc trưng còn lại và thuộc tính nhạy cảm.
+
+    - ``SEX`` (nhị phân) và ``AGE`` (liên tục): dùng hệ số tương quan Pearson ``r``.
+    - ``MARRIAGE`` (định danh 3 lớp không thứ tự): dùng correlation ratio ``eta``
+      từ ANOVA một chiều (bất biến với cách gán mã số).
+    """
     rows: List[Dict[str, object]] = []
     for sens_name in ["SEX", "MARRIAGE", "AGE"]:
-        s = sensitive[sens_name].to_numpy(dtype=float)
+        if sens_name not in sensitive.columns:
+            continue
+        s_raw = sensitive[sens_name].to_numpy(dtype=float)
+        is_nominal = sens_name == "MARRIAGE"
         for feat in X_after.columns:
-            x = X_after[feat].to_numpy(dtype=float)
-            if np.std(x) < 1e-12 or np.std(s) < 1e-12:
+            x_raw = X_after[feat].to_numpy(dtype=float)
+            valid = np.isfinite(x_raw) & np.isfinite(s_raw)
+            x = x_raw[valid]
+            s = s_raw[valid]
+            if x.size < 2 or np.std(x) < 1e-12 or np.std(s) < 1e-12:
                 corr = 0.0
+            elif is_nominal:
+                corr = _correlation_ratio(s, x)
             else:
                 corr = float(np.corrcoef(x, s)[0, 1])
             rows.append(
                 {
                     "sensitive": sens_name,
                     "feature": feat,
+                    "metric": "eta" if is_nominal else "pearson_r",
                     "correlation": corr,
                     "abs_correlation": abs(corr),
                 }
             )
+    if not rows:
+        return pd.DataFrame(
+            columns=["sensitive", "feature", "metric", "correlation", "abs_correlation"]
+        )
     df = pd.DataFrame(rows)
     return df.sort_values(
         ["sensitive", "abs_correlation"], ascending=[True, False], kind="stable"
@@ -807,6 +845,8 @@ def plot_proxy(proxy_df: pd.DataFrame, path: str | Path) -> None:
     import matplotlib.pyplot as plt
 
     sens_list = [s for s in ["SEX", "MARRIAGE", "AGE"] if s in set(proxy_df["sensitive"])]
+    if not sens_list:
+        return
     fig, axes = plt.subplots(1, len(sens_list), figsize=(15.0, 5.0), squeeze=False)
     for ax, sens in zip(axes[0], sens_list):
         sub = (
@@ -835,13 +875,23 @@ def build_discussion(
     top_vars = (
         reason_df.groupby("variable_vi")["points_lost"].sum().sort_values(ascending=False)
     )
-    top_var_text = ", ".join(f"{name} ({val:.1f})" for name, val in top_vars.head(2).items())
-    top_pd = float(reason_df["pd"].iloc[0])
+    top_var_text = ", ".join(
+        f"{name} (tổng mất {val:.1f} điểm)" for name, val in top_vars.head(2).items()
+    )
+    cust_pds = reason_df.groupby("customer_id")["pd"].first()
+    n_cust = int(len(cust_pds))
+    if cust_pds.nunique() == 1:
+        pd_desc = (
+            f"cùng PD={float(cust_pds.iloc[0]):.3f} do rơi vào bin xấu nhất của thẻ điểm"
+        )
+    else:
+        pd_desc = (
+            f"PD từ {float(cust_pds.min()):.3f} đến {float(cust_pds.max()):.3f}"
+        )
     sentences: List[str] = [
         (
-            f"5 khách hàng Test có PD cao nhất (cùng PD={top_pd:.3f} do rơi vào "
-            f"bin xấu nhất của thẻ điểm) bị mất điểm chủ yếu ở {top_var_text}; "
-            "đây là các biến hành vi trả nợ/hạn mức, phù hợp trực giác nghiệp vụ."
+            f"{n_cust} khách hàng Test có PD cao nhất ({pd_desc}) bị mất điểm chủ yếu "
+            f"ở {top_var_text}; đây là các biến hành vi trả nợ/hạn mức, phù hợp trực giác nghiệp vụ."
         ),
         (
             f"Tỉ lệ trùng top-3 giữa thẻ điểm và MLP (gradient×input) là "
@@ -877,9 +927,10 @@ def build_discussion(
         if sub.empty:
             continue
         best = sub.sort_values("abs_correlation", ascending=False).iloc[0]
+        metric_lbl = "η" if best.get("metric") == "eta" else "|r|"
         sentences.append(
             f"Proxy còn lại với {sens}: lớn nhất là {best['feature']} "
-            f"(|r|={best['abs_correlation']:.4f}), cho thấy bỏ cột nhạy cảm "
+            f"({metric_lbl}={best['abs_correlation']:.4f}), cho thấy bỏ cột nhạy cảm "
             "không xoá hết thông tin gián tiếp."
         )
 
@@ -887,7 +938,7 @@ def build_discussion(
         "Vì vậy cần theo dõi định kỳ cả metric hiệu năng lẫn parity; bỏ thuộc "
         "tính nhạy cảm chỉ là bước giảm rủi ro, không bảo đảm công bằng tuyệt đối."
     )
-    return sentences[:7]
+    return sentences
 
 
 def run_r4_explain_fair(
@@ -915,13 +966,12 @@ def run_r4_explain_fair(
         data_path, group_g=group_g, seed=seed_used
     )
     scored = info["scored"]
-    model = info["model"]
     features = list(spec.features)
-    params, reason_mean, reason_std = _train_reason_mlp(
+    params, reason_med, reason_mean, reason_std = _train_reason_mlp(
         X_tr_raw, y_tr_pm1, features, seed=seed_used
     )
     X_reason_all = _transform_reason_features(
-        X_te_raw, features, reason_mean, reason_std
+        X_te_raw, features, reason_mean, reason_std, median=reason_med
     )
     reason_df, overlap_mean = _build_reason_table(
         scored,
@@ -943,7 +993,6 @@ def run_r4_explain_fair(
     kept_cols = drop_sensitive_columns(all_cols)
 
     fair_rows: List[Dict[str, object]] = []
-    proxy_frames: List[pd.DataFrame] = []
 
     for model_name in ["Logistic", "MLP"]:
         for variant, cols in [
@@ -994,22 +1043,17 @@ def run_r4_explain_fair(
                 _evaluate_variant(
                     model_name,
                     variant,
-                    pd_val,
                     pd_test,
-                    named.y_val,
                     named.y_test,
                     sex_test,
                     tau=selection.tau,
                 )
             )
-            if variant == "after":
-                proxy_frames.append(
-                    proxy_correlations(Xte, named.sensitive_test)
-                )
 
     fair_df = pd.DataFrame(fair_rows)
     fair_df.to_csv(tables_dir / "r4_fairness.csv", index=False, encoding="utf-8-sig")
-    proxy_df = pd.concat(proxy_frames, ignore_index=True).drop_duplicates()
+    # Tính proxy trên Train (18.000 mẫu, không chạm Test) một lần duy nhất.
+    proxy_df = proxy_correlations(named.X_train[kept_cols], named.sensitive_train)
     proxy_df.to_csv(tables_dir / "r4_proxy.csv", index=False, encoding="utf-8-sig")
     plot_fairness(fair_df, figures_dir / "r4_fairness.png")
     plot_proxy(proxy_df, figures_dir / "r4_proxy.png")
@@ -1023,7 +1067,7 @@ def run_r4_explain_fair(
         print("\n=== R4 - EXPLAIN & FAIRNESS ===")
         print(f"Số biến thẻ điểm giữ lại: {len(features)} | bỏ: {info['dropped']}")
         print(f"Tỉ lệ trùng top-3 (thẻ điểm vs MLP): {overlap_mean:.2%}")
-        print("\n5 khách hàng PD cao nhất - top reason:")
+        print(f"\n{k_customers} khách hàng PD cao nhất - top reason:")
         show = reason_df[reason_df["rank"] == 1][
             ["customer_id", "pd", "total_score", "reason_vi", "mlp_top3", "overlap_ratio"]
         ]

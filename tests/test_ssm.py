@@ -220,6 +220,10 @@ def test_edge_invalid_inputs_raise_clear_errors() -> None:
         ssm.sorting_smoothing([], [], n=0)
     with pytest.raises(ValueError, match="n phải"):
         ssm.sorting_smoothing([0.1, 0.2, 0.3], [0, 1, 0], n=-1)
+    with pytest.raises(ValueError, match="n phải"):
+        ssm.sorting_smoothing([0.1, 0.2, 0.3], [0, 1, 0], n=1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="n phải"):
+        ssm.sorting_smoothing([0.1, 0.2, 0.3], [0, 1, 0], n=True)  # type: ignore[arg-type]
 
 
 def test_edge_all_zero_or_all_one_labels() -> None:
@@ -258,6 +262,21 @@ def test_edge_constant_pd_and_constant_y() -> None:
     assert "x hằng số" in metrics.warning
     assert len(metrics.reliability) == 1
     assert int(metrics.reliability["count"].iloc[0]) == 500
+    # Không rò rỉ nhãn Y khi PD trùng nhau: mọi P_i phải đúng bằng mean(Y).
+    assert np.allclose(metrics.ssm.p_smoothed, float(np.mean(y_values)), atol=1e-12)
+
+    # Reliability với ít giá trị PD phân biệt (2 hoặc 3 giá trị) không bị gộp mất bin.
+    rel_2 = ssm.quantile_reliability([0.2, 0.2, 0.8, 0.8], [0, 0, 1, 1], n_bins=10)
+    assert len(rel_2) == 2
+    rel_3 = ssm.quantile_reliability(
+        [0.1, 0.1, 0.5, 0.5, 0.9, 0.9], [0, 0, 0, 1, 1, 1], n_bins=10
+    )
+    assert len(rel_3) == 3
+
+    # build_comments không cắt mất câu lưu ý cuối khi có >= 2 mô hình.
+    comments = ssm.build_comments([metrics, metrics])
+    assert len(comments) == 4
+    assert any("Lưu ý" in c for c in comments)
 
 
 # ---------------------------------------------------------------------------
