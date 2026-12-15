@@ -43,10 +43,10 @@ def test_theoretical_threshold_exact_one_sixth() -> None:
         float(Fraction(2, 5)), abs=1e-12
     )
     # build_comments không hardcode 1/6 và không cắt cụt khi có 3 mô hình.
-    res = {
-        f"M{i}": {"tau_emp": 0.4, "cost_emp": 100.0, "cost_star": 105.0}
+    res = [
+        {"model": f"M{i}", "tau_emp": 0.4, "cost_emp": 100.0, "cost_star": 105.0}
         for i in range(3)
-    }
+    ]
     comments = cp.build_comments(res, tau_star=0.4)
     assert len(comments) == 4
     assert all("1/6" not in c for c in comments)

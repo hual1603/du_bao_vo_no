@@ -305,6 +305,9 @@ def test_threshold_selection_has_no_test_parameter() -> None:
     assert "y_val" in params
     assert "score_val" in params
     assert not any("test" in p.lower() for p in params)
+    # Kiểm tra entry-point chạy trọn bộ R1–R4 + Final Eval tồn tại.
+    all_params = list(inspect.signature(ev.run_all_tv4).parameters)
+    assert {"data_path", "outdir", "group_g", "seed"}.issubset(all_params)
 
 
 @pytest.mark.skipif(not DATA_PATH.exists(), reason="Không có dữ liệu thật")

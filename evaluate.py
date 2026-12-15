@@ -1544,10 +1544,86 @@ def majority_baseline_scores(
     return np.full(int(n_samples), float(np.mean(_to01(y_train))), dtype=float)
 
 
+def run_all_tv4(
+    data_path: str | Path = "default of credit card clients.xls",
+    outdir: str | Path = ".",
+    group_g: int = 1,
+    seed: int | None = None,
+    n_boot: int = 1000,
+    max_rows: int | None = None,
+    logistic_epochs: int = 1000,
+    woe_epochs: int = 2000,
+    mlp_epochs: int = 50,
+    perceptron_epochs: int = 20,
+    c_fp: float = C_FP_DEFAULT,
+    c_fn: float = C_FN_DEFAULT,
+    verbose: bool = True,
+) -> Dict[str, object]:
+    """Chạy trọn bộ phần Thành viên 4: R1 → R2 → R3 → R4 → Đánh giá tổng hợp."""
+    from cost_policy import run_r3_cost_policy
+    from explain_fair import run_r4_explain_fair
+    from scorecard import run_r1_scorecard
+    from ssm import run_r2_ssm
+
+    r1 = run_r1_scorecard(
+        data_path=data_path,
+        outdir=outdir,
+        group_g=group_g,
+        seed=seed,
+        verbose=verbose,
+    )
+    r2 = run_r2_ssm(
+        data_path=data_path,
+        outdir=outdir,
+        group_g=group_g,
+        seed=seed,
+        mlp_epochs=mlp_epochs,
+        verbose=verbose,
+    )
+    r3 = run_r3_cost_policy(
+        data_path=data_path,
+        outdir=outdir,
+        group_g=group_g,
+        seed=seed,
+        c_fp=c_fp,
+        c_fn=c_fn,
+        mlp_epochs=mlp_epochs,
+        verbose=verbose,
+    )
+    r4 = run_r4_explain_fair(
+        data_path=data_path,
+        outdir=outdir,
+        group_g=group_g,
+        seed=seed,
+        verbose=verbose,
+    )
+    final = run_final_eval(
+        data_path=data_path,
+        outdir=outdir,
+        group_g=group_g,
+        seed=seed,
+        n_boot=n_boot,
+        max_rows=max_rows,
+        logistic_epochs=logistic_epochs,
+        woe_epochs=woe_epochs,
+        mlp_epochs=mlp_epochs,
+        perceptron_epochs=perceptron_epochs,
+        c_fp=c_fp,
+        c_fn=c_fn,
+        verbose=verbose,
+    )
+    return {"r1": r1, "r2": r2, "r3": r3, "r4": r4, "final": final}
+
+
 def main() -> None:
-    """CLI: ``python evaluate.py --data ... --outdir . --group 1``."""
+    """CLI: ``python evaluate.py [--all] --data ... --outdir . --group 1``."""
     parser = argparse.ArgumentParser(
         description="Đánh giá Test tổng hợp R1–R4 cho dự báo vỡ nợ"
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Chạy trọn bộ R1 (scorecard) → R2 (SSM) → R3 (chi phí) → R4 (XAI/fairness) → B9 (final eval)",
     )
     parser.add_argument("--data", default="default of credit card clients.xls")
     parser.add_argument("--outdir", default=".")
@@ -1564,7 +1640,8 @@ def main() -> None:
     parser.add_argument("--c-fp", type=float, default=C_FP_DEFAULT)
     parser.add_argument("--c-fn", type=float, default=C_FN_DEFAULT)
     args = parser.parse_args()
-    run_final_eval(
+    runner = run_all_tv4 if args.all else run_final_eval
+    runner(
         data_path=args.data,
         outdir=args.outdir,
         group_g=args.group,
