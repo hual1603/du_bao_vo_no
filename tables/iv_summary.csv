@@ -1,0 +1,12 @@
+﻿variable,iv,n_bins,monotonic,dropped,note
+TOTAL_DELAY_MONTHS,0.785698221140287,3,True,False,
+MAX_DELAY_MONTHS,0.7310870637444145,3,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+PAY_0,0.6858910321725386,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+LIMIT_BAL,0.16523517310481897,6,True,False,
+PAY_AMT1,0.1193875352425173,5,True,False,
+PAY_RATIO_1,0.11468571965574426,4,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+DEBT_TREND_6M,0.0643006099770905,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+UTIL_AVG_6M,0.05871159829932655,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+UTIL_1,0.04645166942987489,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+AGE,0.00916379196613444,2,True,True,"WoE không đơn điệu tự nhiên; đã gộp liền kề; hệ số dương (đa cộng tuyến), loại khỏi mô hình"
+BILL_AMT1,0.005096030950346434,3,True,True,"WoE không đơn điệu tự nhiên; đã gộp liền kề; hệ số dương (đa cộng tuyến), loại khỏi mô hình"
