@@ -1,0 +1,5 @@
+﻿Thuat_Toan,So_Loi_Train_TB,So_Loi_Train_Std,Val_Acc_TB,Val_Acc_Std
+PLA (z-score),5369.4,181.03,0.7019,0.0105
+Pocket (z-score),3387.4,29.88,0.8113,0.0018
+PLA (chưa chuẩn hóa),10420.4,3436.3,0.4212,0.1912
+Pocket (chưa chuẩn hóa),3941.0,23.73,0.7817,0.0018

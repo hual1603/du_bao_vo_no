@@ -69,7 +69,7 @@ def _fmt_vec(v: np.ndarray) -> str:
 
 def select_six_samples(
     filepath: str,
-    seed: int = 2027,
+    seed: int = 2036,
 ) -> Dict[str, Any]:
     """
     Đọc & chia dữ liệu giống hệt data_prep.py của nhóm (SEED = 2026 + G),
@@ -378,44 +378,78 @@ def run_b73(X6: np.ndarray, y6_pm1: np.ndarray) -> Dict[str, Any]:
     }
 
 
+def run_b7_hand_calc(
+    data_path: str | Path = "default of credit card clients.xls",
+    outdir: str | Path = ".",
+    group_g: int = 10,
+    seed: int | None = None,
+) -> Dict[str, Any]:
+    """Chạy trọn bộ Khối B7 và xuất tables/b7_six_samples.csv + tables/b7_hand_calc_summary.txt."""
+    import io
+    from contextlib import redirect_stdout
+
+    resolved_seed = int(seed) if seed is not None else (2026 + int(group_g))
+    tab_dir = Path(outdir) / "tables"
+    tab_dir.mkdir(parents=True, exist_ok=True)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        bundle = select_six_samples(str(data_path), seed=resolved_seed)
+        print("=" * 80)
+        print(f"PHỤ LỤC A (KHỐI B7) — BỘ 6 MẪU TÍNH TAY ĐỐI CHIẾU (G = {group_g}, SEED = {resolved_seed})")
+        print("=" * 80)
+        print(
+            f"  2 đặc trưng có tiêu chí Fisher lớn nhất trên tập Train: "
+            f"{bundle['top2_names'][0]} (F={bundle['top2_fisher'][0]:.4f}), "
+            f"{bundle['top2_names'][1]} (F={bundle['top2_fisher'][1]:.4f})"
+        )
+        print(
+            f"  Chuẩn hóa z-score theo Train: mu = {_fmt_vec(bundle['mu_train'])}, "
+            f"std = {_fmt_vec(bundle['std_train'])}"
+        )
+        print(f"\n  {'STT':>3s} | {'Idx Train':>9s} | {'y (0/1)':>7s} | {'y (±1)':>6s} | {'Gốc (x1, x2)':<18s} | {'Z-score (x1, x2)'}")
+        print("  " + "-" * 72)
+        for k in range(6):
+            print(
+                f"  {k+1:3d} | {bundle['idx'][k]:9d} | {int(bundle['y6_01'][k]):7d} | {int(bundle['y6_pm1'][k]):+6d} | "
+                f"{_fmt_vec(bundle['X6_raw'][k]):<18s} | {_fmt_vec(bundle['X6'][k])}"
+            )
+        r71 = run_b71(bundle["X6"], bundle["y6_01"], bundle["y6_pm1"])
+        r72 = run_b72(bundle["X6"][0], bundle["y6_01"][0])
+        r73 = run_b73(bundle["X6"], bundle["y6_pm1"])
+        print("\n" + "=" * 80)
+        print("HOÀN TẤT ĐỐI CHIẾU TOÀN BỘ KHỐI B7 (B7.1, B7.2, B7.3)!")
+        print("=" * 80)
+
+    text_out = buf.getvalue()
+    print(text_out)
+
+    samples_df = pd.DataFrame([
+        {
+            "STT": k + 1,
+            "Train_Idx": int(bundle["idx"][k]),
+            "y_01": int(bundle["y6_01"][k]),
+            "y_pm1": int(bundle["y6_pm1"][k]),
+            f"{bundle['top2_names'][0]}_raw": round(float(bundle["X6_raw"][k, 0]), 4),
+            f"{bundle['top2_names'][1]}_raw": round(float(bundle["X6_raw"][k, 1]), 4),
+            f"{bundle['top2_names'][0]}_z": round(float(bundle["X6"][k, 0]), 4),
+            f"{bundle['top2_names'][1]}_z": round(float(bundle["X6"][k, 1]), 4),
+        }
+        for k in range(6)
+    ])
+    samples_df.to_csv(tab_dir / "b7_six_samples.csv", index=False, encoding="utf-8-sig")
+    (tab_dir / "b7_hand_calc_summary.txt").write_text(text_out, encoding="utf-8")
+    return {"bundle": bundle, "b71": r71, "b72": r72, "b73": r73}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Khối B7 — Tính tay đối chiếu (B7.1, B7.2, B7.3)")
-    parser.add_argument("--group", type=int, default=1, help="Mã nhóm G (mặc định G=1 -> SEED=2027)")
+    parser.add_argument("--data", default=str(Path(__file__).resolve().parent / "default of credit card clients.xls"))
+    parser.add_argument("--outdir", default=".")
+    parser.add_argument("--group", type=int, default=10, help="Mã nhóm G (mặc định G=10 -> SEED=2036)")
     parser.add_argument("--seed", type=int, default=None, help="Hạt giống SEED trực tiếp (nếu truyền sẽ ưu tiên)")
     args = parser.parse_args()
-
-    seed = args.seed if args.seed is not None else (2026 + args.group)
-    data_path = Path(__file__).resolve().parent / "default of credit card clients.xls"
-
-    bundle = select_six_samples(str(data_path), seed=seed)
-
-    print("=" * 80)
-    print(f"PHỤ LỤC A (KHỐI B7) — BỘ 6 MẪU TÍNH TAY ĐỐI CHIẾU (SEED = {seed})")
-    print("=" * 80)
-    print(
-        f"  2 đặc trưng có tiêu chí Fisher lớn nhất trên tập Train: "
-        f"{bundle['top2_names'][0]} (F={bundle['top2_fisher'][0]:.4f}), "
-        f"{bundle['top2_names'][1]} (F={bundle['top2_fisher'][1]:.4f})"
-    )
-    print(
-        f"  Chuẩn hóa z-score theo Train: mu = {_fmt_vec(bundle['mu_train'])}, "
-        f"std = {_fmt_vec(bundle['std_train'])}"
-    )
-    print(f"\n  {'STT':>3s} | {'Idx Train':>9s} | {'y (0/1)':>7s} | {'y (±1)':>6s} | {'Gốc (x1, x2)':<18s} | {'Z-score (x1, x2)'}")
-    print("  " + "-" * 72)
-    for k in range(6):
-        print(
-            f"  {k+1:3d} | {bundle['idx'][k]:9d} | {int(bundle['y6_01'][k]):7d} | {int(bundle['y6_pm1'][k]):+6d} | "
-            f"{_fmt_vec(bundle['X6_raw'][k]):<18s} | {_fmt_vec(bundle['X6'][k])}"
-        )
-
-    run_b71(bundle["X6"], bundle["y6_01"], bundle["y6_pm1"])
-    run_b72(bundle["X6"][0], bundle["y6_01"][0])
-    run_b73(bundle["X6"], bundle["y6_pm1"])
-
-    print("\n" + "=" * 80)
-    print("HOÀN TẤT ĐỐI CHIẾU TOÀN BỘ KHỐI B7 (B7.1, B7.2, B7.3)!")
-    print("=" * 80)
+    run_b7_hand_calc(data_path=args.data, outdir=args.outdir, group_g=args.group, seed=args.seed)
 
 
 if __name__ == "__main__":

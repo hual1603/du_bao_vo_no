@@ -1,0 +1,8 @@
+﻿Kiem_Chung,Gia_Tri,Nguong,Dat
+"Grad_check_rel_err (alpha=0.01, eps=1e-6)",1.6142757679895354e-10,1e-06,True
+Val_LogLoss_NumPy,0.46667911180713434,,True
+Val_LogLoss_Sklearn,0.4666659419715488,,True
+Chenh_Lech_LogLoss_vs_Sklearn,1.3169835585524758e-05,0.005,True
+Val_AUC_NumPy,0.7179404170666648,,True
+Val_AUC_Sklearn,0.7179404170666648,,True
+Chenh_Lech_AUC_vs_Sklearn,0.0,0.005,True

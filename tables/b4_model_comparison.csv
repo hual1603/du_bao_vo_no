@@ -1,0 +1,5 @@
+﻿Mo_Hinh,Val_Acc,Val_AUC
+PLA,0.6862,0.606
+Pocket,0.8123,0.7058
+Logistic Regression,0.8052,0.7179
+"MLP [32, 16]",0.8162,0.7725

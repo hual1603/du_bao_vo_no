@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.perch/
+~$*.docx
+.DS_Store
+Thumbs.db
+default of credit card clients.xls
+*.xls
+*.xlsx

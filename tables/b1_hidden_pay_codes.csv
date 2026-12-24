@@ -1,0 +1,12 @@
+﻿PAY_0,So_Mau,Ti_Le_Mau_Pct,Ti_Le_Vo_No_Pct,BILL1_Trung_Vi,BILL2_Trung_Vi,PAY1_Trung_Vi,Ty_Le_BILL1_Le0_Pct,Ty_Le_PAY1_Eq0_Pct,Trung_Vi_PAY1_Tren_BILL2,Dien_Giai_Nghiep_Vu
+-2,1646,9.14,12.52,1144.5,1097.5,1121.0,32.5,32.87,1.0,Không tiêu dùng / không phát sinh dư nợ phải trả
+-1,3401,18.89,17.23,2618.0,2348.0,1725.0,0.15,18.05,1.0,Thanh toán đầy đủ đúng hạn
+0,8828,49.04,12.87,49338.5,48184.0,3000.0,0.0,1.81,0.0564,Sử dụng tín dụng quay vòng (trả tối thiểu ~5-6% sao kê)
+1,2248,12.49,33.01,4522.5,6407.5,0.0,45.51,58.59,0.0,Chậm thanh toán 1 tháng
+2,1591,8.84,69.14,40351.0,40094.0,2000.0,0.0,20.49,0.048,Chậm thanh toán 2 tháng
+3,201,1.12,78.11,17740.0,17166.0,0.0,0.0,60.7,0.0,Chậm thanh toán 3 tháng
+4,45,0.25,75.56,34213.0,32319.0,0.0,0.0,80.0,0.0,Chậm thanh toán 4 tháng
+5,17,0.09,52.94,26551.0,25855.0,0.0,0.0,88.24,0.0,Chậm thanh toán 5 tháng
+6,8,0.04,50.0,76325.5,74602.5,0.0,0.0,100.0,0.0,Chậm thanh toán 6 tháng
+7,4,0.02,75.0,219195.0,214507.5,0.0,0.0,100.0,0.0,Chậm thanh toán 7 tháng
+8,11,0.06,45.45,69183.0,68216.0,0.0,0.0,100.0,0.0,Chậm thanh toán 8 tháng

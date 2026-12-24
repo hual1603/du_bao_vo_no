@@ -550,7 +550,7 @@ def _resolve_seed(group_g: int, seed: int | None) -> Tuple[int, int]:
 def run_r3_cost_policy(
     data_path: str | Path = "default of credit card clients.xls",
     outdir: str | Path = ".",
-    group_g: int = 1,
+    group_g: int = 10,
     seed: int | None = None,
     c_fp: float = C_FP_DEFAULT,
     c_fn: float = C_FN_DEFAULT,
@@ -761,7 +761,7 @@ def main() -> None:
     )
     parser.add_argument("--data", default="default of credit card clients.xls")
     parser.add_argument("--outdir", default=".")
-    parser.add_argument("--group", type=int, default=1, help="G để SEED = 2026 + G")
+    parser.add_argument("--group", type=int, default=10, help="G để SEED = 2026 + G")
     parser.add_argument("--seed", type=int, default=None, help="SEED trực tiếp (>=2026)")
     parser.add_argument("--c-fp", type=float, default=C_FP_DEFAULT)
     parser.add_argument("--c-fn", type=float, default=C_FN_DEFAULT)

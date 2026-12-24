@@ -1,0 +1,15 @@
+﻿Ten_Dac_Trung,Y_Nghia,Cong_Thuc,Thang_Do,Fisher_Score,IV,Muc_Manh_IV,Bien_Doi_Chieu,IV_Doi_Chieu,Chenh_Lech_IV,Ty_Le_Fisher_So_MaxGoc
+TOTAL_DELAY_MONTHS,Tổng số tháng chậm trả trong 6 kỳ,sum(PAY_x > 0),Tỉ lệ,0.383439,0.864668,Rất mạnh (≥0.50),PAY_0 (tốt nhất gốc),0.880783,-0.016115,1.3861
+MAX_DELAY_MONTHS,Mức chậm trả lớn nhất 6 kỳ,"max(PAY_0, PAY_2..PAY_6)",Thứ tự,0.312151,0.790994,Rất mạnh (≥0.50),PAY_0 (tốt nhất gốc),0.880783,-0.089789,1.1284
+CONSECUTIVE_DELAY_RECENT,Số tháng chậm trả liên tiếp gần nhất,chuỗi liên tiếp PAY_x > 0 từ PAY_0,Tỉ lệ,0.299567,0.754472,Rất mạnh (≥0.50),PAY_0 (tốt nhất gốc),0.880783,-0.126311,1.0829
+PAY_RATIO_1,Tỉ lệ thanh toán kỳ 1 (cắt ngoại lai Train),"clip(PAY_AMT1 / BILL_AMT2, 0, cap_1)",Tỉ lệ,0.034588,0.248351,Trung bình (0.10–0.30),TB PAY_AMT,0.110458,0.137893,0.125
+PAY_RATIO_2,Tỉ lệ thanh toán kỳ 2 (cắt ngoại lai Train),"clip(PAY_AMT2 / BILL_AMT3, 0, cap_2)",Tỉ lệ,0.030262,0.172401,Trung bình (0.10–0.30),TB PAY_AMT,0.110458,0.061943,0.1094
+PAY_RATIO_3,Tỉ lệ thanh toán kỳ 3 (cắt ngoại lai Train),"clip(PAY_AMT3 / BILL_AMT4, 0, cap_3)",Tỉ lệ,0.030217,0.161504,Trung bình (0.10–0.30),TB PAY_AMT,0.110458,0.051046,0.1092
+PAY_RATIO_AVG_5M,Tỉ lệ thanh toán trung bình 5 kỳ,mean(PAY_RATIO_1..5),Tỉ lệ,0.03514,0.139933,Trung bình (0.10–0.30),TB PAY_AMT,0.110458,0.029475,0.127
+PAY_RATIO_4,Tỉ lệ thanh toán kỳ 4 (cắt ngoại lai Train),"clip(PAY_AMT4 / BILL_AMT5, 0, cap_4)",Tỉ lệ,0.023349,0.132123,Trung bình (0.10–0.30),TB PAY_AMT,0.110458,0.021664,0.0844
+UTIL_AVG_6M,Tỉ lệ sử dụng hạn mức TB 6 tháng,mean(BILL_AMT1..6) / LIMIT_BAL,Tỉ lệ,0.038563,0.12551,Trung bình (0.10–0.30),TB BILL_AMT,0.014434,0.111076,0.1394
+DEBT_TREND_6M,Xu hướng dư nợ 6 kỳ (hệ số góc OLS),slope(BILL_AMT6..1 theo t=1..6),Khoảng,0.001617,0.121066,Trung bình (0.10–0.30),TB BILL_AMT,0.014434,0.106633,0.0058
+PAY_RATIO_5,Tỉ lệ thanh toán kỳ 5 (cắt ngoại lai Train),"clip(PAY_AMT5 / BILL_AMT6, 0, cap_5)",Tỉ lệ,0.022408,0.103386,Trung bình (0.10–0.30),TB PAY_AMT,0.110458,-0.007072,0.081
+UTIL_MAX_6M,Tỉ lệ sử dụng hạn mức tối đa 6 tháng,max(BILL_AMT1..6) / LIMIT_BAL,Tỉ lệ,0.020088,0.0998,Yếu (0.02–0.10),TB BILL_AMT,0.014434,0.085366,0.0726
+DEBT_TREND_RATIO,Xu hướng dư nợ chuẩn hóa theo hạn mức,DEBT_TREND_6M / LIMIT_BAL,Tỉ lệ,0.001094,0.097763,Yếu (0.02–0.10),TB BILL_AMT,0.014434,0.08333,0.004
+UTIL_1,Tỉ lệ sử dụng hạn mức tháng 1,BILL_AMT1 / LIMIT_BAL,Tỉ lệ,0.022639,0.07695,Yếu (0.02–0.10),TB BILL_AMT,0.014434,0.062517,0.0818

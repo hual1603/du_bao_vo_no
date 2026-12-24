@@ -1,0 +1,160 @@
+{
+  "group_g": 10,
+  "seed": 2036,
+  "elapsed_sec": 258.19,
+  "data_metadata": {
+    "dataset_name": "Default of Credit Card Clients",
+    "uci_id": 350,
+    "license": "CC BY 4.0",
+    "source_url": "https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients",
+    "zip_url": "https://archive.ics.uci.edu/static/public/350/default+of+credit+card+clients.zip",
+    "filepath": "D:\\codebase\\du_bao_vo_no\\default of credit card clients.xls",
+    "relative_path": "default of credit card clients.xls",
+    "size_bytes": 5539328,
+    "size_mb": 5.2827,
+    "sha256": "4cd2b8c533ea16075de5d8869dc3cac5c3149a2045cf2f2364cfabc386094900",
+    "expected_sha256": "4cd2b8c533ea16075de5d8869dc3cac5c3149a2045cf2f2364cfabc386094900",
+    "sha256_match": true,
+    "file_timestamp": "2026-12-08T03:24:24+07:00",
+    "verified_at": "2026-12-24T10:38:25+07:00"
+  },
+  "cleaning_stats": {
+    "education_before": {
+      "0": 14,
+      "1": 10585,
+      "2": 14030,
+      "3": 4917,
+      "4": 123,
+      "5": 280,
+      "6": 51
+    },
+    "education_after": {
+      "1": 10585,
+      "2": 14030,
+      "3": 4917,
+      "4": 468
+    },
+    "education_merged_count": 345,
+    "marriage_before": {
+      "0": 54,
+      "1": 13659,
+      "2": 15964,
+      "3": 323
+    },
+    "marriage_after": {
+      "1": 13659,
+      "2": 15964,
+      "3": 377
+    },
+    "marriage_merged_count": 54,
+    "missing_values": 0
+  },
+  "b3_verification": {
+    "grad_rel_err": 1.6142757679895354e-10,
+    "logloss_diff_vs_sklearn": 1.3169835585524758e-05,
+    "auc_diff_vs_sklearn": 0.0,
+    "cond_scaled": 104.45,
+    "cond_raw": 1272357014187.4863
+  },
+  "b4_lp_separable": false,
+  "b5_sklearn_compare": {
+    "custom": {
+      "ROC-AUC": 0.7789053697337122,
+      "Gini": 0.5578107394674243,
+      "Log-loss": 0.43240435441620667,
+      "Brier": 0.13607999392631862
+    },
+    "sklearn": {
+      "ROC-AUC": 0.7706780812540285,
+      "Gini": 0.541356162508057,
+      "Log-loss": 0.44119448237160125,
+      "Brier": 0.13812817929694418
+    }
+  },
+  "b6_pca_verification": {
+    "max_eigval_abs_err": 4.85722573273506e-16,
+    "max_eigval_rel_err": 1.2715604821018187e-14,
+    "max_evr_abs_err": 5.551115123125783e-17,
+    "max_loading_abs_err": 1.4377388168895777e-14,
+    "max_proj_abs_err": 2.913225216616411e-13,
+    "k_90": 6,
+    "k_95": 7,
+    "pc1_var_pct": 48.13778616658002,
+    "pc2_var_pct": 14.136165007946556,
+    "pc12_cum_pct": 62.27395117452657,
+    "bill6_pc1_var_pct": 90.3362338648509,
+    "bill6_eig_err": 2.983724378680108e-16,
+    "pay6_pc1_var_pct": 33.9109392305913,
+    "pay6_k90": 6,
+    "pay6_eig_err": 5.551115123125783e-16
+  },
+  "b6_lda_auc_val": 0.760136,
+  "b6_lda_corr_val": 1.0,
+  "b6_feature_selection": {
+    "filter_iv": [
+      "PAY_0",
+      "TOTAL_DELAY_MONTHS",
+      "MAX_DELAY_MONTHS",
+      "CONSECUTIVE_DELAY_RECENT",
+      "PAY_2",
+      "PAY_3",
+      "PAY_4",
+      "PAY_5",
+      "PAY_6",
+      "PAY_RATIO_1",
+      "LIMIT_BAL",
+      "PAY_RATIO_2",
+      "PAY_AMT1",
+      "PAY_RATIO_3",
+      "PAY_RATIO_AVG_5M",
+      "PAY_AMT2",
+      "PAY_RATIO_4",
+      "UTIL_AVG_6M",
+      "DEBT_TREND_6M",
+      "PAY_AMT3",
+      "PAY_RATIO_5",
+      "UTIL_MAX_6M",
+      "DEBT_TREND_RATIO",
+      "PAY_AMT4",
+      "PAY_AMT6",
+      "PAY_AMT5",
+      "UTIL_1",
+      "AGE",
+      "BILL_AMT6"
+    ],
+    "wrapper_sfs": [
+      "BILL_AMT2",
+      "PAY_AMT1",
+      "PAY_AMT2",
+      "UTIL_AVG_6M",
+      "UTIL_MAX_6M",
+      "PAY_RATIO_1",
+      "TOTAL_DELAY_MONTHS",
+      "CONSECUTIVE_DELAY_RECENT",
+      "SEX_2",
+      "EDUCATION_2",
+      "EDUCATION_4",
+      "MARRIAGE_3"
+    ],
+    "embedded_l1": [
+      "TOTAL_DELAY_MONTHS",
+      "PAY_0",
+      "MAX_DELAY_MONTHS",
+      "LIMIT_BAL",
+      "PAY_AMT1",
+      "PAY_3",
+      "EDUCATION_4",
+      "PAY_6",
+      "PAY_4",
+      "MARRIAGE_2",
+      "PAY_5",
+      "SEX_2",
+      "PAY_AMT2",
+      "PAY_2",
+      "UTIL_AVG_6M",
+      "PAY_RATIO_5",
+      "BILL_AMT2",
+      "PAY_AMT5"
+    ]
+  }
+}

@@ -356,7 +356,7 @@ class NamedSplit:
 
 def load_named_fairness_data(
     path: str | Path,
-    group_g: int = 1,
+    group_g: int = 10,
     seed: int | None = None,
 ) -> NamedSplit:
     """Đọc dữ liệu, one-hot SEX/EDUCATION/MARRIAGE, chia 60/20/20 có tên cột.
@@ -944,7 +944,7 @@ def build_discussion(
 def run_r4_explain_fair(
     data_path: str | Path = "default of credit card clients.xls",
     outdir: str | Path = ".",
-    group_g: int = 1,
+    group_g: int = 10,
     seed: int | None = None,
     k_customers: int = 5,
     verbose: bool = True,
@@ -1110,7 +1110,7 @@ def main() -> None:
     )
     parser.add_argument("--data", default="default of credit card clients.xls")
     parser.add_argument("--outdir", default=".")
-    parser.add_argument("--group", type=int, default=1, help="G để SEED = 2026 + G")
+    parser.add_argument("--group", type=int, default=10, help="G để SEED = 2026 + G")
     parser.add_argument("--seed", type=int, default=None, help="SEED trực tiếp (>=2026)")
     parser.add_argument("--top-customers", type=int, default=5)
     args = parser.parse_args()
