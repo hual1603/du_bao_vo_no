@@ -1,0 +1,5 @@
+﻿Bo_Toi_Uu,lr,So_Buoc_Cap_Nhat,Buoc_Dat_Loss_0_49,Train_Loss_Cuoi,Val_LogLoss,Val_AUC
+Batch GD,0.05,200,121,0.47474,0.4748,0.7117
+Momentum (β=0.9),0.05,200,17,0.46674,0.46669,0.7179
+Mini-batch (bs=64),0.05,564,120,0.46745,0.46791,0.718
+SGD (bs=1),0.05,2500,1650,0.50468,0.49538,0.6977

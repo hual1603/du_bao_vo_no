@@ -400,10 +400,23 @@ def _eval_binary(y_true: np.ndarray, y_prob: np.ndarray) -> Dict[str, float]:
     }
 
 
-def run_b5_experiments(group_g: int = 1) -> Dict[str, Any]:
+def run_b5_experiments(group_g: int = 10, outdir: str = ".") -> Dict[str, Any]:
     """Chạy đầy đủ các thực nghiệm B5.2, B5.3, B5.4, B5.5 trên tập Train/Val (không đụng Test)."""
+    import os
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import pandas as pd
     from data_prep import load_and_clean_data
     from sklearn.neural_network import MLPClassifier
+
+    plt.rcParams["font.family"] = "DejaVu Sans"
+    plt.rcParams["axes.unicode_minus"] = False
+
+    tab_dir = os.path.join(outdir, "tables")
+    fig_dir = os.path.join(outdir, "figures")
+    os.makedirs(tab_dir, exist_ok=True)
+    os.makedirs(fig_dir, exist_ok=True)
 
     seed = 2026 + group_g
     data_path = Path(__file__).resolve().parent / "default of credit card clients.xls"
@@ -522,16 +535,53 @@ def run_b5_experiments(group_g: int = 1) -> Dict[str, Any]:
     print(f"  -> Chênh lệch Val ROC-AUC: {abs(m_custom['ROC-AUC'] - m_sk['ROC-AUC']):.4f}")
     print("=" * 80)
 
+    # Lưu toàn bộ bảng kết quả B5 ra tables/ và vẽ đường cong học B5.4 ra figures/
+    gc_rows = []
+    for arch_title, rec_d in b52_results.items():
+        for lr_rec in rec_d["per_layer"]:
+            gc_rows.append({"Kien_Truc": arch_title, "Sai_So_Tong_The": rec_d["overall_rel_error"], **lr_rec})
+    pd.DataFrame(gc_rows).to_csv(os.path.join(tab_dir, "b5_grad_check.csv"), index=False, encoding="utf-8-sig")
+    pd.DataFrame(b53_results).to_csv(os.path.join(tab_dir, "b5_arch_init_act.csv"), index=False, encoding="utf-8-sig")
+    pd.DataFrame(b54_results).to_csv(os.path.join(tab_dir, "b5_optim_reg.csv"), index=False, encoding="utf-8-sig")
+    pd.DataFrame([
+        {"Mo_Hinh": f"MLP NumPy ({best_lbl})", **m_custom},
+        {"Mo_Hinh": "MLPClassifier (sklearn)", **m_sk},
+    ]).to_csv(os.path.join(tab_dir, "b5_sklearn_compare.csv"), index=False, encoding="utf-8-sig")
+
+    # Vẽ learning curve Train vs Val cho cấu hình tốt nhất (B5.4)
+    _, best_res_obj, _ = best_custom_res  # type: ignore[misc]
+    fig_lc = os.path.join(fig_dir, "b5_learning_curves.png")
+    tr_hist = best_res_obj.get("train_loss", best_res_obj.get("history", []))
+    val_hist = best_res_obj.get("val_loss", [])
+    if len(tr_hist) > 0:
+        fig, ax = plt.subplots(figsize=(9.2, 4.4))
+        ep_x = np.arange(1, len(tr_hist) + 1)
+        ax.plot(ep_x, tr_hist, color="#1D3557", linewidth=2.0, label="Train BCE")
+        if len(val_hist) == len(tr_hist):
+            ax.plot(ep_x, val_hist, color="#D64045", linewidth=2.0, linestyle="--", label="Validation BCE")
+        if "best_epoch" in best_res_obj:
+            ax.axvline(best_res_obj["best_epoch"], color="#2A9D8F", linestyle=":", linewidth=1.4, label=f"Best epoch = {best_res_obj['best_epoch']}")
+        ax.set_xlabel("Epoch")
+        ax.set_ylabel("Binary Cross-Entropy Loss")
+        ax.set_title(f"B5.4: Đường cong học MLP ({best_lbl}, G={group_g}, SEED={seed})", fontsize=10.2, fontweight="bold")
+        ax.legend(fontsize=8.6)
+        ax.grid(alpha=0.35)
+        fig.tight_layout()
+        fig.savefig(fig_lc, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
     return {
         "b52_grad_check": b52_results,
         "b53_arch_init_act": b53_results,
         "b54_optim_reg": b54_results,
         "b55_sklearn_compare": {"custom": m_custom, "sklearn": m_sk},
+        "figures": [fig_lc] if os.path.exists(fig_lc) else [],
     }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Chạy trọn bộ thực nghiệm Khối B5 (MLP tự cài đặt)")
-    parser.add_argument("--group", type=int, default=1, help="Mã nhóm G (mặc định G=1 -> SEED=2027)")
+    parser.add_argument("--group", type=int, default=10, help="Mã nhóm G (mặc định G=10 -> SEED=2036)")
+    parser.add_argument("--outdir", default=".", help="Thư mục gốc lưu tables/ và figures/")
     args = parser.parse_args()
-    run_b5_experiments(group_g=args.group)
+    run_b5_experiments(group_g=args.group, outdir=args.outdir)

@@ -32,14 +32,18 @@ EPS: float = 1e-15
 ENGINEERED_FEATURES: Tuple[str, ...] = (
     "UTIL_1",
     "UTIL_AVG_6M",
+    "UTIL_MAX_6M",
     "PAY_RATIO_1",
     "PAY_RATIO_2",
     "PAY_RATIO_3",
     "PAY_RATIO_4",
     "PAY_RATIO_5",
+    "PAY_RATIO_AVG_5M",
     "TOTAL_DELAY_MONTHS",
     "MAX_DELAY_MONTHS",
+    "CONSECUTIVE_DELAY_RECENT",
     "DEBT_TREND_6M",
+    "DEBT_TREND_RATIO",
 )
 
 #: Trạng thái chống gọi run_final_eval lần hai.
@@ -1161,7 +1165,7 @@ def _main_feature_names(
 def run_final_eval(
     data_path: str | Path = "default of credit card clients.xls",
     outdir: str | Path = ".",
-    group_g: int = 1,
+    group_g: int = 10,
     seed: int | None = None,
     n_boot: int = 1000,
     max_rows: int | None = None,
@@ -1547,7 +1551,7 @@ def majority_baseline_scores(
 def run_all_tv4(
     data_path: str | Path = "default of credit card clients.xls",
     outdir: str | Path = ".",
-    group_g: int = 1,
+    group_g: int = 10,
     seed: int | None = None,
     n_boot: int = 1000,
     max_rows: int | None = None,
@@ -1627,7 +1631,7 @@ def main() -> None:
     )
     parser.add_argument("--data", default="default of credit card clients.xls")
     parser.add_argument("--outdir", default=".")
-    parser.add_argument("--group", type=int, default=1, help="G để SEED = 2026 + G")
+    parser.add_argument("--group", type=int, default=10, help="G để SEED = 2026 + G")
     parser.add_argument("--seed", type=int, default=None, help="SEED trực tiếp")
     parser.add_argument(
         "--boot", "--n-boot", dest="boot", type=int, default=1000, help="Số lần bootstrap"

@@ -431,7 +431,7 @@ def _resolve_seed(group_g: int, seed: int | None) -> Tuple[int, int]:
 def run_r2_ssm(
     data_path: str | Path = "default of credit card clients.xls",
     outdir: str | Path = ".",
-    group_g: int = 1,
+    group_g: int = 10,
     seed: int | None = None,
     n: int = 50,
     n_bins: int = 10,
@@ -567,7 +567,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="R2 - Sorting Smoothing Method (Yeh & Lien 2009)")
     parser.add_argument("--data", default="default of credit card clients.xls")
     parser.add_argument("--outdir", default=".")
-    parser.add_argument("--group", type=int, default=1, help="G để SEED = 2026 + G")
+    parser.add_argument("--group", type=int, default=10, help="G để SEED = 2026 + G")
     parser.add_argument("--seed", type=int, default=None, help="SEED trực tiếp (>=2026)")
     parser.add_argument("--n", type=int, default=50, help="Bán kính cửa sổ SSM")
     parser.add_argument("--bins", type=int, default=10, help="Số bin reliability")

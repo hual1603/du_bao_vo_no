@@ -883,7 +883,7 @@ def load_raw_dataframe(path: str | Path) -> pd.DataFrame:
 
 def split_train_val_test(
     df: pd.DataFrame,
-    group_g: int = 1,
+    group_g: int = 10,
     target_col: str = TARGET,
     seed: int | None = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
@@ -916,7 +916,7 @@ def split_train_val_test(
 
 def prepare_scorecard_data(
     path: str | Path,
-    group_g: int = 1,
+    group_g: int = 10,
     seed: int | None = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
     """Nạp dữ liệu và chia Train/Val/Test cho thẻ điểm."""
@@ -1048,7 +1048,7 @@ def plot_score_distribution(
 def run_r1_scorecard(
     data_path: str | Path = "default of credit card clients.xls",
     outdir: str | Path = ".",
-    group_g: int = 1,
+    group_g: int = 10,
     features: Sequence[str] | None = None,
     max_bins: int = 6,
     min_bin_frac: float = 0.05,
@@ -1224,7 +1224,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="R1 - Thẻ điểm tín dụng (WoE/IV + scorecard)")
     parser.add_argument("--data", default="default of credit card clients.xls", help="Đường dẫn file Excel")
     parser.add_argument("--outdir", default=".", help="Thư mục gốc chứa tables/ và figures/")
-    parser.add_argument("--group", type=int, default=1, help="G để SEED = 2026 + G")
+    parser.add_argument("--group", type=int, default=10, help="G để SEED = 2026 + G")
     parser.add_argument(
         "--seed",
         type=int,
