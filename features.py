@@ -1,8 +1,4 @@
-"""
-features.py - Khối B6: Xây dựng đặc trưng nghiệp vụ, tự cài đặt PCA (6 BILL_AMT, 6 PAY_AMT, 12 kết hợp)
-& LDA hai lớp bằng NumPy, chọn đặc trưng 3 họ (IV, SFS, L1) và đối chiếu hiệu năng B6.5 (3 hạt giống,
-gắn hiện tượng Hughes).
-"""
+
 
 from __future__ import annotations
 

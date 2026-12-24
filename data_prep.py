@@ -1,8 +1,3 @@
-"""
-data_prep.py - Làm sạch dữ liệu, kiểm chứng mã ẩn, chia 60/20/20 chống rò rỉ và vẽ EDA (Khối B1).
-Bộ dữ liệu: Default of Credit Card Clients (UCI ID 350).
-Mã nhóm mặc định: G = 10 -> SEED = 2026 + 10 = 2036.
-"""
 
 from __future__ import annotations
 

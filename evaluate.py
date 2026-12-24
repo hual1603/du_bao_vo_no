@@ -1176,6 +1176,7 @@ def run_final_eval(
     c_fp: float = C_FP_DEFAULT,
     c_fn: float = C_FN_DEFAULT,
     verbose: bool = True,
+    save_txt: bool = True,
 ) -> Dict[str, object]:
     """Chạy đánh giá Test tổng hợp cho 7 mô hình R1–R4.
 
@@ -1562,6 +1563,7 @@ def run_all_tv4(
     c_fp: float = C_FP_DEFAULT,
     c_fn: float = C_FN_DEFAULT,
     verbose: bool = True,
+    save_txt: bool = True,
 ) -> Dict[str, object]:
     """Chạy trọn bộ phần Thành viên 4: R1 → R2 → R3 → R4 → Đánh giá tổng hợp."""
     from cost_policy import run_r3_cost_policy
@@ -1583,6 +1585,7 @@ def run_all_tv4(
         seed=seed,
         mlp_epochs=mlp_epochs,
         verbose=verbose,
+        save_txt=save_txt,
     )
     r3 = run_r3_cost_policy(
         data_path=data_path,
@@ -1593,6 +1596,7 @@ def run_all_tv4(
         c_fn=c_fn,
         mlp_epochs=mlp_epochs,
         verbose=verbose,
+        save_txt=save_txt,
     )
     r4 = run_r4_explain_fair(
         data_path=data_path,
@@ -1600,6 +1604,7 @@ def run_all_tv4(
         group_g=group_g,
         seed=seed,
         verbose=verbose,
+        save_txt=save_txt,
     )
     final = run_final_eval(
         data_path=data_path,

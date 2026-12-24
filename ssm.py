@@ -444,6 +444,7 @@ def run_r2_ssm(
     mlp_batch: int = 64,
     mlp_lam: float = 1e-3,
     verbose: bool = True,
+    save_txt: bool = True,
 ) -> Dict[str, object]:
     """Huấn luyện Logistic + MLP, chấm Test một lần và chạy SSM cho cả hai."""
     from data_prep import load_and_clean_data
@@ -535,9 +536,10 @@ def run_r2_ssm(
     pd.DataFrame(reliability_rows).to_csv(
         tables_dir / "r2_reliability.csv", index=False, encoding="utf-8-sig"
     )
-    (tables_dir / "r2_comments.txt").write_text(
-        "\n".join(comments) + "\n", encoding="utf-8"
-    )
+    if save_txt:
+        (tables_dir / "r2_comments.txt").write_text(
+            "\n".join(comments) + "\n", encoding="utf-8"
+        )
 
     plot_ssm(metrics_logistic, figures_dir / "r2_ssm_logistic.png")
     plot_ssm(metrics_mlp, figures_dir / "r2_ssm_mlp.png")

@@ -70,13 +70,7 @@ def train_logistic_regression(
     record_every_update=False,
     seed=2036,
 ):
-    """
-    B3.1 - B3.4: Huấn luyện Hồi quy Logistic với 4 biến thể tối ưu:
-    - 'batch': Batch Gradient Descent
-    - 'sgd': Stochastic Gradient Descent
-    - 'mini-batch': Mini-batch Gradient Descent
-    - 'momentum': Momentum Gradient Descent (v_t = beta * v_{t-1} + lr * grad)
-    """
+
     rng = np.random.default_rng(seed)
     n_samples, n_features = X_train.shape
 
@@ -162,10 +156,7 @@ def predict_proba_linear(X, w, b):
 
 
 def compare_with_sklearn(X_train, y_train, X_val, y_val, alpha=0.01, max_iter=2000):
-    """
-    B3.4b: Đối chứng kết quả tự cài đặt (L2) với scikit-learn LogisticRegression.
-    Quy đổi hệ số: sklearn tối ưu C * sum(loss_i) + 0.5 * ||w||^2 => C = 1 / (N * alpha).
-    """
+
     n_samples = X_train.shape[0]
     C = 1.0 / (n_samples * alpha) if alpha > 0 else 1e12
 

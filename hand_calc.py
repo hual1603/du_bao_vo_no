@@ -383,8 +383,10 @@ def run_b7_hand_calc(
     outdir: str | Path = ".",
     group_g: int = 10,
     seed: int | None = None,
+    save_txt: bool = True,
+    verbose: bool = True,
 ) -> Dict[str, Any]:
-    """Chạy trọn bộ Khối B7 và xuất tables/b7_six_samples.csv + tables/b7_hand_calc_summary.txt."""
+    """Chạy trọn bộ Khối B7 và xuất tables/b7_six_samples.csv (tùy chọn xuất .txt)."""
     import io
     from contextlib import redirect_stdout
 
@@ -422,7 +424,8 @@ def run_b7_hand_calc(
         print("=" * 80)
 
     text_out = buf.getvalue()
-    print(text_out)
+    if verbose:
+        print(text_out)
 
     samples_df = pd.DataFrame([
         {
@@ -438,7 +441,8 @@ def run_b7_hand_calc(
         for k in range(6)
     ])
     samples_df.to_csv(tab_dir / "b7_six_samples.csv", index=False, encoding="utf-8-sig")
-    (tab_dir / "b7_hand_calc_summary.txt").write_text(text_out, encoding="utf-8")
+    if save_txt:
+        (tab_dir / "b7_hand_calc_summary.txt").write_text(text_out, encoding="utf-8")
     return {"bundle": bundle, "b71": r71, "b72": r72, "b73": r73}
 
 

@@ -115,11 +115,10 @@ python evaluate.py --all --group 10                            # B8 (R1–R4) & 
 | `tables/b6_l1_path.csv` | `features.py` | `select_features_three_families` | Đường chính quy hóa Logistic L1 theo `C` |
 | `tables/b6_b65_comparison.csv` | `features.py` | `run_b65_feature_set_comparison` | So sánh B6.5 trên 8 bộ đặc trưng (3 seeds, mean ± std) |
 | `tables/b7_six_samples.csv` | `hand_calc.py` | `run_b7_hand_calc` | 6 mẫu tính tay xen kẽ `+,-,+,-,+,-` (`SEED=2036`) |
-| `tables/b7_hand_calc_summary.txt` | `hand_calc.py` | `run_b7_hand_calc` | Toàn bộ giá trị trung gian B7.1–B7.3 làm tròn 4 chữ số thập phân |
 | `tables/woe_iv.csv`, `iv_summary.csv`, `score_table.csv`, `scorecard_*.csv`, `test_customers_*.csv` | `scorecard.py` | `run_r1_scorecard` | R1 — WoE/IV, Thẻ điểm tín dụng & 3 khách hàng Test |
-| `tables/r2_ssm.csv`, `r2_reliability.csv`, `r2_comments.txt` | `ssm.py` | `run_r2_ssm` | R2 — Sorting Smoothing Method (Yeh & Lien, 2009) |
-| `tables/r3_cost.csv`, `r3_comments.txt` | `cost_policy.py` | `run_r3_cost_policy` | R3 — Chính sách chi phí (`C_FN=5`, `C_FP=1`) |
-| `tables/r4_reasons.csv`, `r4_fairness.csv`, `r4_proxy.csv`, `r4_discussion.txt` | `explain_fair.py` | `run_r4_explain_fair` | R4 — Reason codes, Fairness & Proxy correlations |
+| `tables/r2_ssm.csv`, `r2_reliability.csv` | `ssm.py` | `run_r2_ssm` | R2 — Sorting Smoothing Method (Yeh & Lien, 2009) |
+| `tables/r3_cost.csv` | `cost_policy.py` | `run_r3_cost_policy` | R3 — Chính sách chi phí (`C_FN=5`, `C_FP=1`) |
+| `tables/r4_reasons.csv`, `r4_fairness.csv`, `r4_proxy.csv` | `explain_fair.py` | `run_r4_explain_fair` | R4 — Reason codes, Fairness & Proxy correlations |
 | `tables/test_summary.csv`, `bootstrap_paired.csv`, `errors_10.csv`, `error_groups.csv`, `psi.csv` | `evaluate.py` | `run_final_eval` | B9 — Tổng hợp Test 7 mô hình, Bootstrap CI, 10 lỗi, PSI |
 
 ### Biểu đồ (`figures/`)

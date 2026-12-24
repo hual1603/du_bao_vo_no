@@ -948,6 +948,7 @@ def run_r4_explain_fair(
     seed: int | None = None,
     k_customers: int = 5,
     verbose: bool = True,
+    save_txt: bool = True,
 ) -> Dict[str, object]:
     """Chạy toàn bộ R4: reason codes + fairness + hình/bảng/thảo luận."""
     from cost_policy import select_threshold_on_val
@@ -1059,9 +1060,10 @@ def run_r4_explain_fair(
     plot_proxy(proxy_df, figures_dir / "r4_proxy.png")
 
     discussion = build_discussion(reason_df, overlap_mean, fair_df, proxy_df)
-    (tables_dir / "r4_discussion.txt").write_text(
-        "\n".join(discussion) + "\n", encoding="utf-8"
-    )
+    if save_txt:
+        (tables_dir / "r4_discussion.txt").write_text(
+            "\n".join(discussion) + "\n", encoding="utf-8"
+        )
 
     if verbose:
         print("\n=== R4 - EXPLAIN & FAIRNESS ===")

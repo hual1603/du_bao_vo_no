@@ -1,22 +1,4 @@
-# -*- coding: utf-8 -*-
-"""
-Thành viên 3 — Khối B5: Mạng Neural nhiều lớp (MLP) và thuật toán lan truyền ngược (BP1–BP4)
-tự cài đặt hoàn toàn bằng NumPy (không dùng autograd).
 
-Hỗ trợ đầy đủ:
-  - B5.1: Lan truyền thuận dạng lô (ma trận), lan truyền ngược BP1–BP4,
-          các hàm kích hoạt ẩn (sigmoid, tanh, ReLU), tầng ra sigmoid + BCE.
-  - B5.2: Kiểm tra gradient bằng sai phân hữu hạn cho toàn bộ tham số (W và b)
-          trên >= 2 kiến trúc (gồm mạng >= 2 tầng ẩn), sai số tương đối <= 1e-6 (float64).
-  - B5.3: Thực nghiệm kiến trúc (3 cấu hình), khởi tạo (zero/constant vs Xavier/He),
-          và >= 2 hàm kích hoạt ẩn.
-  - B5.4: Tối ưu SGD mini-batch vs Momentum, chính quy hóa L2, dừng sớm (Early Stopping),
-          đường cong học huấn luyện – kiểm định.
-  - B5.5: Đối chứng với scikit-learn MLPClassifier cùng kiến trúc và siêu tham số.
-
-Chạy độc lập toàn bộ thí nghiệm B5:
-    python mlp.py --group 1
-"""
 
 from __future__ import annotations
 
@@ -30,10 +12,6 @@ import numpy as np
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-
-# =============================================================================
-# 1. CÁC HÀM KÍCH HOẠT, ĐẠO HÀM VÀ HÀM MẤT MÁT (B5.1)
-# =============================================================================
 
 def relu(z: np.ndarray) -> np.ndarray:
     return np.maximum(0.0, z)

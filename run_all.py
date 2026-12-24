@@ -1,18 +1,15 @@
-"""
-run_all.py - Kịch bản điều phối chạy toàn bộ dự án Đề 2 (B1 -> B6 -> B3 -> B4 -> B5 -> B7 -> B8/B9).
-Nhóm mặc định: G = 10 -> SEED = 2026 + 10 = 2036.
 
-Cách chạy tái lập 100% bằng một lệnh duy nhất:
-    python run_all.py --group 10
-"""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import sys
 import time
+import warnings
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -61,6 +58,11 @@ def main() -> None:
         default=1000,
         help="Số lần bootstrap CI 95% trên tập Test (mặc định: 1000).",
     )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="In chi tiết toàn bộ bảng và log của từng mô-đun con.",
+    )
     args = parser.parse_args()
 
     t_start = time.perf_counter()
@@ -72,12 +74,8 @@ def main() -> None:
     os.makedirs(tab_dir, exist_ok=True)
     os.makedirs(fig_dir, exist_ok=True)
 
-    print("=" * 76)
-    print(f"CHẠY TOÀN BỘ PIPELINE ĐỀ 2 — NHÓM G = {group_g}, SEED = {seed}")
-    print("=" * 76)
 
     # 1. Tải & kiểm chứng dữ liệu UCI ID 350
-    print("\n[1/8] Tải & kiểm chứng SHA-256 dữ liệu (download_data.py)...")
     data_meta = verify_or_download_data(
         dest_dir=".",
         force_download=False,
@@ -86,12 +84,9 @@ def main() -> None:
     data_path = args.data if os.path.exists(args.data) else data_meta["filepath"]
 
     # 2. Khối B1: Làm sạch, kiểm chứng mã ẩn, chia 60/20/20, EDA
-    print("\n[2/8] Khối B1 — Tiền xử lý chống rò rỉ & 5 biểu đồ EDA (data_prep.py)...")
     bundle = run_b1_eda(data_path=data_path, outdir=outdir, group_g=group_g, seed=seed)
-    print(f" - Train: {bundle['X_tr'].shape}, Val: {bundle['X_val'].shape}, Test: {bundle['X_te'].shape}")
 
     # 3. Khối B6: Đặc trưng mới, PCA (3 khối), LDA, chọn đặc trưng 3 họ, B6.5 (3 seeds)
-    print("\n[3/8] Khối B6 — Đặc trưng nghiệp vụ, PCA/LDA NumPy & B6.5 (features.py)...")
     b6_res = run_b6_pipeline(bundle, outdir=outdir)
     print(
         f" - PCA 12 err={b6_res['pca_verification']['max_eigval_abs_err']:.2e} | "
@@ -100,7 +95,6 @@ def main() -> None:
     )
 
     # 4. Khối B3: Tối ưu Gradient Descent (Logistic)
-    print("\n[4/8] Khối B3 — Batch/SGD/Mini-batch/Momentum, LR/Scaling & Sklearn (optim_linear.py)...")
     b3_res = run_b3_experiments(data_path=data_path, outdir=outdir, group_g=group_g, seed=seed)
     print(
         f" - Grad err={b3_res['grad_rel_err']:.2e} | "
@@ -109,32 +103,63 @@ def main() -> None:
     )
 
     # 5. Khối B4: Perceptron & Pocket + LP + 2D boundaries
-    print("\n[5/8] Khối B4 — LP, PLA/Pocket (5 seeds), bất biến lr & vùng 2D (perceptron.py)...")
     b4_res = run_b4_experiments(data_path=data_path, outdir=outdir, group_g=group_g, seed=seed)
     print(f" - LP khả tách tuyến tính (2000 mẫu): {b4_res['lp_separable']}")
 
     # 6. Khối B5: MLP NumPy, grad check, kiến trúc/khởi tạo, tối ưu/regularization, sklearn
-    print("\n[6/8] Khối B5 — Thực nghiệm MLP & kiểm tra gradient (mlp.py)...")
-    b5_res = run_b5_experiments(group_g=group_g, outdir=outdir)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if args.verbose:
+            b5_res = run_b5_experiments(group_g=group_g, outdir=outdir)
+        else:
+            with contextlib.redirect_stdout(io.StringIO()):
+                b5_res = run_b5_experiments(group_g=group_g, outdir=outdir)
     print(
         f" - Đối chứng MLPClassifier: Custom Val AUC={b5_res['b55_sklearn_compare']['custom']['ROC-AUC']:.4f} "
         f"vs Sklearn={b5_res['b55_sklearn_compare']['sklearn']['ROC-AUC']:.4f}"
     )
 
     # 7. Khối B7: Tính tay đối chiếu 6 mẫu (B7.1–B7.3)
-    print("\n[7/8] Khối B7 — Đối chiếu 6 mẫu tính tay Phụ lục A (hand_calc.py)...")
-    run_b7_hand_calc(data_path=data_path, outdir=outdir, group_g=group_g, seed=seed)
-
-    # 8. Khối B8 (R1–R4) & Khối B9 (đánh giá Test 1 lần duy nhất)
-    print("\n[8/8] Khối B8 & B9 — R1–R4 & Đánh giá Test 1 lần (evaluate.py)...")
-    run_all_tv4(
+    b7_res = run_b7_hand_calc(
         data_path=data_path,
         outdir=outdir,
         group_g=group_g,
         seed=seed,
-        n_boot=int(args.boot),
-        verbose=True,
+        save_txt=False,
+        verbose=args.verbose,
     )
+    print(
+        f" - 6 mẫu SEED={seed}: top2={b7_res['bundle']['top2_names']} | "
+        f"B7.2 FD err={b7_res['b72']['err_W1_11']:.2e}"
+    )
+
+    # 8. Khối B8 (R1–R4) & Khối B9 (đánh giá Test 1 lần duy nhất)
+    if args.verbose:
+        tv4_res = run_all_tv4(
+            data_path=data_path,
+            outdir=outdir,
+            group_g=group_g,
+            seed=seed,
+            n_boot=int(args.boot),
+            verbose=True,
+            save_txt=False,
+        )
+    else:
+        with contextlib.redirect_stdout(io.StringIO()):
+            tv4_res = run_all_tv4(
+                data_path=data_path,
+                outdir=outdir,
+                group_g=group_g,
+                seed=seed,
+                n_boot=int(args.boot),
+                verbose=False,
+                save_txt=False,
+            )
+    r2_df = tv4_res["r2"]["summary"]
+    mlp_r2 = float(r2_df.loc[r2_df["model"] == "MLP", "R2"].iloc[0])
+    test_df = tv4_res["final"]["summary"]
+    mlp_test_auc = float(test_df.loc[test_df["model"] == "MLP", "auc"].iloc[0])
+    print(f" - Hoàn tất R1–R4 & Test: MLP R2(SSM)={mlp_r2:.4f} | MLP Test AUC={mlp_test_auc:.4f}")
 
     elapsed_total = time.perf_counter() - t_start
     run_summary = {
@@ -161,10 +186,8 @@ def main() -> None:
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(run_summary, f, ensure_ascii=False, indent=2)
 
-    print("\n" + "=" * 76)
-    print(f"HOÀN TẤT TOÀN BỘ PIPELINE ĐỀ 2 (G={group_g}, SEED={seed}) TRONG {elapsed_total:.2f} GIÂY!")
     print(f"Tóm tắt: {summary_path}")
-    print("=" * 76)
+
 
 
 if __name__ == "__main__":

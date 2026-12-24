@@ -1,21 +1,4 @@
-"""R1 - Thẻ điểm tín dụng (scorecard): binning, WoE/IV, hồi quy logistic và quy đổi điểm.
 
-Quy ước nhãn
-------------
-* ``y = +1`` : vỡ nợ (bad)
-* ``y = -1`` : không vỡ nợ (good)
-
-Quy ước WoE
------------
-``WoE = ln(%good / %bad)``.  Vì WoE càng lớn thì rủi ro càng thấp, nếu mô hình
-được huấn luyện với nhãn ``bad = 1`` thì hệ số logistic kỳ vọng **âm** (hoặc
-bằng 0) cho các biến có ích.  Điểm đóng góp của một bin được tính bằng
-``-Factor * coef * WoE``; nhờ dấu âm này, bin "tốt" (WoE cao) nhận nhiều điểm.
-
-Toàn bộ ranh giới bin, WoE, hệ số và điểm chỉ được fit trên Train.  Val/Test
-chỉ được biến đổi bằng tham số học từ Train; Test chỉ được chấm đúng một lần
-ở cuối pipeline ``run_r1_scorecard``.
-"""
 
 from __future__ import annotations
 

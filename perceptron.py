@@ -3,7 +3,6 @@ from scipy.optimize import linprog
 
 
 def to_pm1(y):
-    """Chuyển nhãn nhị phân {0, 1} sang {-1, +1} theo slide Chương 2."""
     y_arr = np.asarray(y)
     return np.where(y_arr <= 0, -1, 1)
 
@@ -14,12 +13,7 @@ def count_misclassified(X, y_pm1, w, b):
 
 
 def perceptron_train(X, y, max_epochs=100, lr=1.0, shuffle=False, seed=2036):
-    """
-    B4.1 & B4.3: Thuật toán Perceptron chuẩn (PLA) theo slide Chương 2:
-    - Khởi tạo w = 0, b = 0
-    - Cập nhật khi y_i (w^T x_i + b) <= 0: w <- w + lr * y_i * x_i, b <- b + lr * y_i
-    - Lưu lịch sử số lỗi sau mỗi epoch để vẽ đồ thị.
-    """
+
     rng = np.random.default_rng(seed)
     n_samples, n_features = X.shape
     y_pm1 = to_pm1(y)

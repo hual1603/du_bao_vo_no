@@ -1,17 +1,4 @@
-"""R3 - Chính sách chi phí (cost-sensitive policy) cho dự báo vỡ nợ.
 
-Bài toán: với mỗi khách hàng, mô hình cho xác suất vỡ nợ ``PD``.  Nếu
-``PD >= tau`` ta can thiệp (từ chối/giảm hạn mức), ngược lại bỏ qua.
-
-Chi phí: ``Cost = C_FN * FN + C_FP * FP`` với ``C_FN = 5`` (bỏ sót một
-khách vỡ nợ) và ``C_FP = 1`` (can thiệp nhầm một khách tốt).
-
-Ngưỡng lý thuyết khi PD được hiệu chỉnh hoàn hảo:
-``tau* = C_FP / (C_FP + C_FN) = 1/6``.
-
-Quy tắc chống rò rỉ: ngưỡng ``tau_emp`` **chỉ** được chọn trên Val bằng
-``select_threshold_on_val``.  Test chỉ được dùng một lần để báo cáo chi phí.
-"""
 
 from __future__ import annotations
 
@@ -563,6 +550,7 @@ def run_r3_cost_policy(
     mlp_batch: int = 64,
     mlp_lam: float = 1e-3,
     verbose: bool = True,
+    save_txt: bool = True,
 ) -> Dict[str, object]:
     """Huấn luyện Logistic + MLP, chọn ngưỡng trên Val, báo cáo Test một lần."""
     from data_prep import load_and_clean_data
@@ -701,9 +689,10 @@ def run_r3_cost_policy(
     r2_path = tables_dir / "r2_ssm.csv"
     r2_summary = pd.read_csv(r2_path) if r2_path.exists() else None
     comments = build_comments(results, tau_star=tau_star, r2_summary=r2_summary)
-    (tables_dir / "r3_comments.txt").write_text(
-        "\n".join(comments) + "\n", encoding="utf-8"
-    )
+    if save_txt:
+        (tables_dir / "r3_comments.txt").write_text(
+            "\n".join(comments) + "\n", encoding="utf-8"
+        )
 
     plot_strategy(
         curves=curves,
