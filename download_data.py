@@ -147,7 +147,6 @@ def verify_or_download_data(
     print(f"Tệp dữ liệu: {metadata['relative_path']}")
     print(f" - Kích thước tệp : {size_bytes:,} bytes ({size_mb:.2f} MB)")
     print(f" - Mã băm SHA-256 : {sha256}")
-    print(f" - Khớp SHA-256   : {'ĐẠT' if sha256_match else 'KHÔNG KHỚP'}")
     print(f" - Ngày tải/tệp   : {metadata['file_timestamp']}")
     print(f" - Ngày kiểm chứng: {metadata['verified_at']}")
 
