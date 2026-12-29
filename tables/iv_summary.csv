@@ -7,6 +7,7 @@ PAY_AMT1,0.13758947876532787,5,True,False,
 PAY_RATIO_1,0.12134256109310437,3,True,False,gộp bin hiếm; WoE không đơn điệu tự nhiên; đã gộp liền kề
 DEBT_TREND_6M,0.0686193433709627,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
 UTIL_AVG_6M,0.06127583648716592,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+PAY_2,0.05158773970052605,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
 UTIL_1,0.047015638837309304,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
-AGE,0.011907912281164628,2,True,True,"WoE không đơn điệu tự nhiên; đã gộp liền kề; hệ số dương (đa cộng tuyến), loại khỏi mô hình"
-BILL_AMT1,0.00717346290461154,3,True,True,"WoE không đơn điệu tự nhiên; đã gộp liền kề; hệ số dương (đa cộng tuyến), loại khỏi mô hình"
+AGE,0.011907912281164628,2,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề
+BILL_AMT1,0.00717346290461154,3,True,False,WoE không đơn điệu tự nhiên; đã gộp liền kề

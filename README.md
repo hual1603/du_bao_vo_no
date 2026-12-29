@@ -15,7 +15,6 @@
   - `matplotlib>=3.7.0` (kiểm chứng trên `3.10.9`)
   - `scikit-learn>=1.2.0` (kiểm chứng trên `1.8.0`)
   - `xlrd>=2.0.1`, `openpyxl>=3.1.0`
-  - `pytest>=7.0.0` (kiểm thử đơn vị trong `tests/`)
   - `ucimlrepo>=0.0.7` (fallback tải tự động UCI ID 350)
 
 ### Cài đặt
@@ -51,11 +50,6 @@ pip install -r requirements.txt
 python run_all.py --group 10
 ```
 *(Tương đương `python run_all.py --seed 2036`.)*
-
-### Chạy kiểm thử tự động (`tests/`)
-```bash
-python -m pytest -q
-```
 
 ### Hoặc chạy riêng từng mô-đun
 ```bash
@@ -115,10 +109,10 @@ python evaluate.py --all --group 10                            # B8 (R1–R4) & 
 | `tables/b6_l1_path.csv` | `features.py` | `select_features_three_families` | Đường chính quy hóa Logistic L1 theo `C` |
 | `tables/b6_b65_comparison.csv` | `features.py` | `run_b65_feature_set_comparison` | So sánh B6.5 trên 8 bộ đặc trưng (3 seeds, mean ± std) |
 | `tables/b7_six_samples.csv` | `hand_calc.py` | `run_b7_hand_calc` | 6 mẫu tính tay xen kẽ `+,-,+,-,+,-` (`SEED=2036`) |
-| `tables/woe_iv.csv`, `iv_summary.csv`, `score_table.csv`, `scorecard_*.csv`, `test_customers_*.csv` | `scorecard.py` | `run_r1_scorecard` | R1 — WoE/IV, Thẻ điểm tín dụng & 3 khách hàng Test |
-| `tables/r2_ssm.csv`, `r2_reliability.csv` | `ssm.py` | `run_r2_ssm` | R2 — Sorting Smoothing Method (Yeh & Lien, 2009) |
-| `tables/r3_cost.csv` | `cost_policy.py` | `run_r3_cost_policy` | R3 — Chính sách chi phí (`C_FN=5`, `C_FP=1`) |
-| `tables/r4_reasons.csv`, `r4_fairness.csv`, `r4_proxy.csv` | `explain_fair.py` | `run_r4_explain_fair` | R4 — Reason codes, Fairness & Proxy correlations |
+| `tables/woe_iv.csv`, `iv_summary.csv`, `score_table.csv`, `scorecard_*.csv`, `test_customers_*.csv` | `evaluate.py` | `run_r1_scorecard` | R1 — WoE/IV, Thẻ điểm tín dụng & 3 khách hàng Test |
+| `tables/r2_ssm.csv`, `r2_reliability.csv` | `evaluate.py` | `run_r2_ssm` | R2 — Sorting Smoothing Method (Yeh & Lien, 2009) |
+| `tables/r3_cost.csv` | `evaluate.py` | `run_r3_cost_policy` | R3 — Chính sách chi phí (`C_FN=5`, `C_FP=1`) |
+| `tables/r4_reasons.csv`, `r4_fairness.csv`, `r4_proxy.csv` | `evaluate.py` | `run_r4_explain_fair` | R4 — Reason codes, Fairness & Proxy correlations |
 | `tables/test_summary.csv`, `bootstrap_paired.csv`, `errors_10.csv`, `error_groups.csv`, `psi.csv` | `evaluate.py` | `run_final_eval` | B9 — Tổng hợp Test 7 mô hình, Bootstrap CI, 10 lỗi, PSI |
 
 ### Biểu đồ (`figures/`)
@@ -140,8 +134,8 @@ python evaluate.py --all --group 10                            # B8 (R1–R4) & 
 | `figures/b6_pca_loadings_pc1_pc2.png` | `features.py` | `generate_feature_plots` | Hệ số tải loadings của PC1 và PC2 |
 | `figures/b6_lda_projection_distribution.png` | `features.py` | `generate_feature_plots` | Phân bố tọa độ chiếu 1D LDA trên Train & Val |
 | `figures/b6_b65_feature_sets_hughes.png` | `features.py` | `generate_feature_plots` | So sánh B6.5 (mean ± std) & dấu hiệu hiện tượng Hughes |
-| `figures/woe_trends.png`, `iv_bar.png`, `score_distribution.png` | `scorecard.py` | `plot_*` | R1 — WoE đơn điệu, IV, phân phối điểm thẻ Test |
-| `figures/r2_ssm_logistic.png`, `r2_ssm_mlp.png` | `ssm.py` | `plot_ssm` | R2 — Scatter SSM, hồi quy & Reliability diagram |
-| `figures/r3_strategy.png` | `cost_policy.py` | `plot_strategy` | R3 — Đường cong chiến lược & chi phí theo ngưỡng |
-| `figures/r4_reasons.png`, `r4_fairness.png`, `r4_proxy.png` | `explain_fair.py` | `plot_*` | R4 — Reason codes, Fairness & tương quan proxy |
+| `figures/woe_trends.png`, `iv_bar.png`, `score_distribution.png` | `evaluate.py` | `plot_*` | R1 — WoE đơn điệu, IV, phân phối điểm thẻ Test |
+| `figures/r2_ssm_logistic.png`, `r2_ssm_mlp.png` | `evaluate.py` | `plot_ssm` | R2 — Scatter SSM, hồi quy & Reliability diagram |
+| `figures/r3_strategy.png` | `evaluate.py` | `plot_strategy` | R3 — Đường cong chiến lược & chi phí theo ngưỡng |
+| `figures/r4_reasons.png`, `r4_fairness.png`, `r4_proxy.png` | `evaluate.py` | `plot_*` | R4 — Reason codes, Fairness & tương quan proxy |
 | `figures/roc_all.png`, `bootstrap_diff.png` | `evaluate.py` | `_plot_*` | B9 — Đường cong ROC 7 mô hình & Paired Bootstrap |

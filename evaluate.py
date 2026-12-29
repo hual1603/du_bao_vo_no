@@ -1,15 +1,7 @@
-"""R1–R4 - Đánh giá Test tổng hợp cho bài toán dự báo vỡ nợ.
+"""Đánh giá Test tổng hợp (B9) & Yêu cầu riêng Đề 2 (R1–R4).
 
-Nguyên tắc chống rò rỉ
-----------------------
-* Mọi phép fit (z-score, WoE, hệ số, ngưỡng) chỉ dùng Train/Val.
-* Hàm ``run_final_eval`` là nơi **duy nhất** được đọc dữ liệu Test và
-  chấm điểm Test; gọi lại lần thứ hai trong cùng tiến trình sẽ raise
-  ``RuntimeError``.
-* Các hàm còn lại là hàm thuần nhận mảng NumPy, không đọc file.
-
-Nhãn nội bộ dùng ``Y = 1`` là vỡ nợ (bad), ``Y = 0`` là không vỡ nợ.
-Các hàm metric chấp nhận cả nhãn ``{0, 1}`` và ``{-1, +1}``.
+Nguyên tắc chống rò rỉ: mọi phép fit (z-score, ngưỡng ngoại lai, binning/WoE,
+ngưỡng chi phí, chọn mô hình) chỉ thực hiện trên Train/Val; Test chỉ chấm 1 lần.
 """
 
 from __future__ import annotations
@@ -19,8 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Sequence, Tuple
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from sklearn.model_selection import train_test_split
 
 SEED_BASE: int = 2026
 TARGET: str = "default payment next month"
@@ -28,1139 +25,786 @@ C_FP_DEFAULT: float = 1.0
 C_FN_DEFAULT: float = 5.0
 EPS: float = 1e-15
 
-#: Các đặc trưng do TV1 sinh thêm trong ``feature.engineer_features``.
-ENGINEERED_FEATURES: Tuple[str, ...] = (
-    "UTIL_1",
-    "UTIL_AVG_6M",
-    "UTIL_MAX_6M",
-    "PAY_RATIO_1",
-    "PAY_RATIO_2",
-    "PAY_RATIO_3",
-    "PAY_RATIO_4",
-    "PAY_RATIO_5",
-    "PAY_RATIO_AVG_5M",
-    "TOTAL_DELAY_MONTHS",
-    "MAX_DELAY_MONTHS",
-    "CONSECUTIVE_DELAY_RECENT",
-    "DEBT_TREND_6M",
-    "DEBT_TREND_RATIO",
-)
+PDO: float = 20.0
+BASE_SCORE: float = 600.0
+BASE_ODDS: float = 50.0
+FACTOR: float = PDO / float(np.log(2.0))
+OFFSET: float = BASE_SCORE - FACTOR * float(np.log(BASE_ODDS))
 
-#: Trạng thái chống gọi run_final_eval lần hai.
+SCORECARD_VARS: Tuple[str, ...] = (
+    "LIMIT_BAL", "AGE", "PAY_0", "PAY_2", "BILL_AMT1", "PAY_AMT1",
+    "UTIL_1", "UTIL_AVG_6M", "PAY_RATIO_1", "TOTAL_DELAY_MONTHS",
+    "MAX_DELAY_MONTHS", "DEBT_TREND_6M",
+)
+SENSITIVE_COLS: Tuple[str, ...] = ("SEX", "MARRIAGE", "AGE")
+VAR_VI: Dict[str, str] = {
+    "LIMIT_BAL": "Hạn mức tín dụng",
+    "PAY_0": "Tình trạng trễ hạn tháng gần nhất",
+    "PAY_2": "Tình trạng trễ hạn tháng t-2",
+    "PAY_AMT1": "Số tiền thanh toán tháng gần nhất",
+    "UTIL_1": "Tỉ lệ sử dụng hạn mức tháng gần nhất",
+    "UTIL_AVG_6M": "Tỉ lệ sử dụng hạn mức TB 6 tháng",
+    "PAY_RATIO_1": "Tỉ lệ thanh toán kỳ gần nhất",
+    "TOTAL_DELAY_MONTHS": "Tổng số tháng trễ hạn (6 kỳ)",
+    "MAX_DELAY_MONTHS": "Mức trễ hạn cao nhất",
+    "DEBT_TREND_6M": "Xu hướng dư nợ 6 tháng",
+}
+
 _EVAL_STATE: Dict[str, bool] = {"consumed": False}
 
 
-# ---------------------------------------------------------------------------
-# Dataclass kết quả
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# 1. CÁC HÀM CHUNG: DỮ LIỆU, METRIC, NGƯỠNG, BOOTSTRAP, PSI, PHÂN TÍCH LỖI
+# ===========================================================================
+
+def _to01(y: Iterable[int] | np.ndarray) -> np.ndarray:
+    arr = np.asarray(y).ravel()
+    uniq = set(np.unique(arr).tolist())
+    if uniq <= {0, 1}:
+        return arr.astype(int)
+    if uniq <= {-1, 1}:
+        return (arr == 1).astype(int)
+    raise ValueError(f"Nhãn không hợp lệ: {sorted(uniq)}")
 
 
-@dataclass(frozen=True)
-class ThresholdSelection:
-    """Kết quả quét ngưỡng trên Val."""
-
-    tau: float
-    min_cost: float
-    grid: np.ndarray
-    costs: np.ndarray
-    kind: str
-
-
-@dataclass(frozen=True)
-class BootstrapResult:
-    """CI 95% percentile cho AUC bằng bootstrap phân tầng."""
-
-    estimate: float
-    mean: float
-    ci_low: float
-    ci_high: float
-    n_boot: int
-    samples: np.ndarray
-
-
-@dataclass(frozen=True)
-class PairedBootstrapResult:
-    """Bootstrap ghép cặp cho chênh lệch AUC giữa hai mô hình."""
-
-    diff: float
-    mean_diff: float
-    ci_low: float
-    ci_high: float
-    p_value: float
-    n_boot: int
-    samples: np.ndarray
-
-
-@dataclass
-class ModelArtifacts:
-    """Một mô hình đã fit cùng điểm Train/Val/Test."""
-
-    name: str
-    kind: str  # "probability" hoặc "margin"
-    score_fn: Callable[[pd.DataFrame], np.ndarray]
-    train_score: np.ndarray
-    val_score: np.ndarray
-    feature_names: List[str] = field(default_factory=list)
-    coef: np.ndarray | None = None
-    tau: float = float("nan")
-    test_score: np.ndarray | None = None
-    val_auc: float = float("nan")
-    train_auc: float = float("nan")
-    test_auc: float = float("nan")
-
-
-# ---------------------------------------------------------------------------
-# Chuẩn hoá nhãn và kiểm tra đầu vào
-# ---------------------------------------------------------------------------
-
-
-def _to01(y_values: Iterable[int] | np.ndarray) -> np.ndarray:
-    """Chuyển nhãn ``{0,1}`` hoặc ``{-1,+1}`` về mảng int ``{0,1}``."""
-    y = np.asarray(y_values).ravel()
-    if y.size == 0:
-        raise ValueError("Nhãn rỗng")
-    uniq = np.unique(y)
-    if np.all(np.isin(uniq, [0, 1])):
-        return y.astype(int)
-    if np.all(np.isin(uniq, [-1, 1])):
-        return (y > 0).astype(int)
-    raise ValueError(f"Nhãn phải là {{0,1}} hoặc {{-1,+1}}, nhận {uniq}")
-
-
-def _check_scores(y_true: Sequence[int] | np.ndarray, y_score: Sequence[float] | np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Kiểm tra và trả về ``(y01, score)`` đã ravel."""
-    y = _to01(y_true)
-    s = np.asarray(y_score, dtype=float).ravel()
-    if y.size != s.size:
-        raise ValueError(f"y_true và y_score phải cùng độ dài: {y.size} != {s.size}")
-    if y.size == 0:
-        raise ValueError("Mảng rỗng: không thể tính metric")
-    if not np.all(np.isfinite(s)):
-        raise ValueError("y_score chứa NaN hoặc inf")
-    return y, s
-
-
-def _sigmoid(z: Iterable[float] | np.ndarray) -> np.ndarray:
-    """Sigmoid ổn định số học."""
-    z_arr = np.asarray(z, dtype=float)
-    out = np.empty_like(z_arr, dtype=float)
-    pos = z_arr >= 0
-    out[pos] = 1.0 / (1.0 + np.exp(-z_arr[pos]))
-    ez = np.exp(z_arr[~pos])
-    out[~pos] = ez / (1.0 + ez)
-    return out
-
-
-# ---------------------------------------------------------------------------
-# AUC (Mann-Whitney theo hạng, xử lý ties), Gini, KS
-# ---------------------------------------------------------------------------
-
-
-def _average_ranks(values: np.ndarray) -> np.ndarray:
-    """Hạng trung bình (1-based) cho mảng, xử lý ties bằng NumPy thuần."""
-    n = values.size
-    order = np.argsort(values, kind="mergesort")
-    sorted_vals = values[order]
-    ranks = np.empty(n, dtype=float)
-    i = 0
-    while i < n:
-        j = i + 1
-        while j < n and sorted_vals[j] == sorted_vals[i]:
-            j += 1
-        # Hạng i+1 .. j có trung bình = (i+1 + j) / 2
-        ranks[order[i:j]] = 0.5 * (i + 1 + j)
-        i = j
-    return ranks
-
-
-def auc_score(y_true: Sequence[int] | np.ndarray, y_score: Sequence[float] | np.ndarray) -> float:
-    """ROC-AUC theo công thức Mann-Whitney, có xử lý điểm trùng (ties).
-
-    ``AUC = (sum rank(positive) - n_pos(n_pos+1)/2) / (n_pos * n_neg)``.
-    Khi mọi điểm bằng nhau, AUC = 0.5 chính xác.
-    """
-    y, s = _check_scores(y_true, y_score)
-    n_pos = int(np.sum(y == 1))
-    n_neg = int(y.size - n_pos)
-    if n_pos == 0 or n_neg == 0:
-        raise ValueError("AUC cần cả hai lớp dương và âm")
-    ranks = _average_ranks(s)
-    return float((ranks[y == 1].sum() - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
-
-
-def gini_from_auc(auc: float) -> float:
-    """Gini = 2 * AUC - 1."""
-    return float(2.0 * float(auc) - 1.0)
-
-
-def ks_statistic(y_true: Sequence[int] | np.ndarray, y_score: Sequence[float] | np.ndarray) -> float:
-    """KS = max |ECDF(score | bad) - ECDF(score | good)|."""
-    y, s = _check_scores(y_true, y_score)
-    pos = np.sort(s[y == 1])
-    neg = np.sort(s[y == 0])
-    if pos.size == 0 or neg.size == 0:
-        raise ValueError("KS cần cả hai lớp dương và âm")
-    grid = np.unique(s)
-    cdf_pos = np.searchsorted(pos, grid, side="right") / float(pos.size)
-    cdf_neg = np.searchsorted(neg, grid, side="right") / float(neg.size)
-    return float(np.max(np.abs(cdf_pos - cdf_neg)))
-
-
-def roc_curve_points(
-    y_true: Sequence[int] | np.ndarray,
-    y_score: Sequence[float] | np.ndarray,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Trả về ``(fpr, tpr)`` cho ROC, bắt đầu (0,0), kết thúc (1,1)."""
-    y, s = _check_scores(y_true, y_score)
-    n_pos = int(np.sum(y == 1))
-    n_neg = int(y.size - n_pos)
-    if n_pos == 0 or n_neg == 0:
-        raise ValueError("ROC cần cả hai lớp dương và âm")
-
-    order = np.argsort(-s, kind="mergesort")
-    y_sorted = y[order]
-    s_sorted = s[order]
-    tps = np.cumsum(y_sorted == 1)
-    fps = np.cumsum(y_sorted == 0)
-
-    # Chỉ lấy điểm cuối của mỗi nhóm score trùng nhau.
-    last = np.r_[np.flatnonzero(np.diff(s_sorted) != 0), y.size - 1]
-    tpr = tps[last] / float(n_pos)
-    fpr = fps[last] / float(n_neg)
-    return np.r_[0.0, fpr], np.r_[0.0, tpr]
-
-
-# ---------------------------------------------------------------------------
-# Log-loss, Brier, precision/recall/F1 tại ngưỡng
-# ---------------------------------------------------------------------------
-
-
-def log_loss_score(y_true: Sequence[int] | np.ndarray, p_bad: Sequence[float] | np.ndarray) -> float:
-    """Binary log-loss = -mean[y log p + (1-y) log(1-p)], clip p vào [eps,1-eps]."""
-    y = _to01(y_true)
-    p = np.asarray(p_bad, dtype=float).ravel()
-    if y.size != p.size:
-        raise ValueError("y_true và p_bad phải cùng độ dài")
-    if y.size == 0:
-        raise ValueError("Mảng rỗng")
-    if not np.all(np.isfinite(p)):
-        raise ValueError("p_bad chứa NaN hoặc inf")
-    if np.any(p < 0.0) or np.any(p > 1.0):
-        raise ValueError("p_bad phải nằm trong [0, 1]")
-    p = np.clip(p, EPS, 1.0 - EPS)
-    return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1.0 - p)))
-
-
-def brier_score(y_true: Sequence[int] | np.ndarray, p_bad: Sequence[float] | np.ndarray) -> float:
-    """Brier = mean((p - y)^2)."""
-    y = _to01(y_true)
-    p = np.asarray(p_bad, dtype=float).ravel()
-    if y.size != p.size:
-        raise ValueError("y_true và p_bad phải cùng độ dài")
-    if y.size == 0:
-        raise ValueError("Mảng rỗng")
-    if not np.all(np.isfinite(p)):
-        raise ValueError("p_bad chứa NaN hoặc inf")
-    if np.any(p < 0.0) or np.any(p > 1.0):
-        raise ValueError("p_bad phải nằm trong [0, 1]")
-    return float(np.mean((p - y.astype(float)) ** 2))
-
-
-def classification_metrics_at_threshold(
-    y_true: Sequence[int] | np.ndarray,
-    y_score: Sequence[float] | np.ndarray,
-    tau: float,
-) -> Dict[str, float]:
-    """Các chỉ số phân loại khi can thiệp nếu ``score >= tau``.
-
-    Trả về ``tp, fp, fn, tn, precision, recall, f1, accuracy,
-    intervention_rate, miss_rate``. Chia cho 0 trả 0.0.
-    """
-    y, s = _check_scores(y_true, y_score)
-    tau = float(tau)
-    if not np.isfinite(tau) and not np.isinf(tau):
-        raise ValueError("tau phải hữu hạn hoặc vô cực")
-    pred_bad = s >= tau
-    actual_bad = y == 1
-    tp = int(np.sum(pred_bad & actual_bad))
-    fp = int(np.sum(pred_bad & ~actual_bad))
-    fn = int(np.sum(~pred_bad & actual_bad))
-    tn = int(np.sum(~pred_bad & ~actual_bad))
-    n = int(y.size)
-    n_bad = int(actual_bad.sum())
-    n_good = n - n_bad
-
-    precision = tp / (tp + fp) if tp + fp > 0 else 0.0
-    recall = tp / (tp + fn) if tp + fn > 0 else 0.0
-    f1 = 2.0 * precision * recall / (precision + recall) if precision + recall > 0 else 0.0
-    accuracy = (tp + tn) / n if n > 0 else 0.0
-    intervention_rate = (tp + fp) / n if n > 0 else 0.0
-    miss_rate = fn / n_bad if n_bad > 0 else 0.0
-    return {
-        "tp": float(tp),
-        "fp": float(fp),
-        "fn": float(fn),
-        "tn": float(tn),
-        "precision": float(precision),
-        "recall": float(recall),
-        "f1": float(f1),
-        "accuracy": float(accuracy),
-        "intervention_rate": float(intervention_rate),
-        "miss_rate": float(miss_rate),
-        "n": float(n),
-        "n_bad": float(n_bad),
-        "n_good": float(n_good),
-    }
-
-
-# ---------------------------------------------------------------------------
-# Chọn ngưỡng trên Val (không nhận Test)
-# ---------------------------------------------------------------------------
-
-
-def _cost_curve_sorted(
-    score_sorted: np.ndarray,
-    cum_bad: np.ndarray,
-    grid: np.ndarray,
-    n: int,
-    n_bad: int,
-    c_fp: float,
-    c_fn: float,
-) -> np.ndarray:
-    """Chi phí ``c_fn*FN + c_fp*FP`` trên lưới ngưỡng nhờ mảng đã sắp."""
-    idx = np.searchsorted(score_sorted, grid, side="left")
-    fn = cum_bad[idx]
-    tp = n_bad - fn
-    intervened = n - idx
-    fp = intervened - tp
-    return c_fn * fn + c_fp * fp
-
-
-def select_threshold_on_val(
-    y_val: Sequence[int] | np.ndarray,
-    score_val: Sequence[float] | np.ndarray,
-    c_fp: float = C_FP_DEFAULT,
-    c_fn: float = C_FN_DEFAULT,
-    kind: str = "auto",
-) -> ThresholdSelection:
-    """Chọn ``tau`` tối thiểu hoá ``C_FN*FN + C_FP*FP`` **chỉ trên Val**.
-
-    ``kind='probability'`` dùng lưới ``[0,1]`` bước 0.005; ``kind='margin'``
-    dùng các giá trị score quan sát cùng hai biên ``nextafter`` để bao cả
-    trường hợp can thiệp tất cả / không can thiệp. Hàm không có tham số Test.
-    """
-    y, s = _check_scores(y_val, score_val)
-    c_fp = float(c_fp)
-    c_fn = float(c_fn)
-    if not np.isfinite(c_fp) or not np.isfinite(c_fn):
-        raise ValueError("C_FP và C_FN phải hữu hạn")
-    if c_fp < 0.0 or c_fn < 0.0 or c_fp + c_fn <= 0.0:
-        raise ValueError("C_FP, C_FN phải >= 0 và C_FP + C_FN > 0")
-    if int(np.sum(y == 1)) == 0 or int(np.sum(y == 0)) == 0:
-        raise ValueError("Val phải có đủ cả hai lớp (Y=0 và Y=1) để chọn ngưỡng")
-
-    if kind not in {"probability", "margin", "auto"}:
-        raise ValueError("kind phải là 'probability', 'margin' hoặc 'auto'")
-    if kind == "auto":
-        kind = "probability" if np.all((s >= 0.0) & (s <= 1.0)) else "margin"
-
-    if kind == "probability":
-        grid = np.r_[np.linspace(0.0, 1.0, 201), np.nextafter(1.0, np.inf)]
-    else:
-        lo = float(np.min(s))
-        hi = float(np.max(s))
-        grid = np.unique(
-            np.r_[
-                np.nextafter(lo, -np.inf),
-                s,
-                np.nextafter(hi, np.inf),
-            ]
-        )
-
-    order = np.argsort(s, kind="stable")
-    s_sorted = s[order]
-    y_sorted = y[order]
-    cum_bad = np.concatenate(([0], np.cumsum(y_sorted, dtype=np.int64)))
-    costs = _cost_curve_sorted(
-        s_sorted,
-        cum_bad,
-        grid,
-        n=int(y.size),
-        n_bad=int(y.sum()),
-        c_fp=c_fp,
-        c_fn=c_fn,
-    )
-    best = int(np.argmin(costs))
-    return ThresholdSelection(
-        tau=float(grid[best]),
-        min_cost=float(costs[best]),
-        grid=np.asarray(grid, dtype=float),
-        costs=np.asarray(costs, dtype=float),
-        kind=kind,
+def _sigmoid(z: np.ndarray | float) -> np.ndarray:
+    z_arr = np.asarray(z, dtype=np.float64)
+    return np.where(
+        z_arr >= 0,
+        1.0 / (1.0 + np.exp(-np.clip(z_arr, -500, 500))),
+        np.exp(np.clip(z_arr, -500, 500)) / (1.0 + np.exp(np.clip(z_arr, -500, 500))),
     )
 
 
-# ---------------------------------------------------------------------------
-# Bootstrap AUC và bootstrap ghép cặp
-# ---------------------------------------------------------------------------
-
-
-def _bootstrap_indices(y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Lấy mẫu phân tầng: giữ nguyên số dương/âm, hoàn lại trong từng lớp."""
-    pos = np.flatnonzero(y == 1)
-    neg = np.flatnonzero(y == 0)
-    if pos.size == 0 or neg.size == 0:
-        raise ValueError("Bootstrap cần cả hai lớp dương và âm")
-    idx_pos = rng.choice(pos, size=pos.size, replace=True)
-    idx_neg = rng.choice(neg, size=neg.size, replace=True)
-    return np.concatenate([idx_pos, idx_neg])
-
-
-def _validate_n_boot(n_boot: int) -> int:
-    if not isinstance(n_boot, (int, np.integer)) or int(n_boot) < 1:
-        raise ValueError("n_boot phải là số nguyên >= 1")
-    return int(n_boot)
-
-
-def bootstrap_auc_ci(
-    y_true: Sequence[int] | np.ndarray,
-    y_score: Sequence[float] | np.ndarray,
-    n_boot: int = 1000,
-    seed: int = 2026,
-    alpha: float = 0.05,
-) -> BootstrapResult:
-    """CI 95% percentile cho AUC bằng bootstrap phân tầng cố định seed."""
-    y, s = _check_scores(y_true, y_score)
-    n_boot = _validate_n_boot(n_boot)
-    if not 0.0 < alpha < 1.0:
-        raise ValueError("alpha phải nằm trong (0, 1)")
-    estimate = auc_score(y, s)
-    rng = np.random.default_rng(int(seed))
-    samples = np.empty(n_boot, dtype=float)
-    for b in range(n_boot):
-        idx = _bootstrap_indices(y, rng)
-        samples[b] = auc_score(y[idx], s[idx])
-    lo, hi = np.percentile(samples, [100.0 * alpha / 2.0, 100.0 * (1.0 - alpha / 2.0)])
-    return BootstrapResult(
-        estimate=float(estimate),
-        mean=float(np.mean(samples)),
-        ci_low=float(lo),
-        ci_high=float(hi),
-        n_boot=n_boot,
-        samples=samples,
-    )
-
-
-def paired_bootstrap_auc_diff(
-    y_true: Sequence[int] | np.ndarray,
-    score_a: Sequence[float] | np.ndarray,
-    score_b: Sequence[float] | np.ndarray,
-    n_boot: int = 1000,
-    seed: int = 2026,
-    alpha: float = 0.05,
-) -> PairedBootstrapResult:
-    """Bootstrap ghép cặp cho ``AUC(A) - AUC(B)`` trên cùng chỉ số mẫu.
-
-    p-value hai phía = ``2 * min(P(diff* <= 0), P(diff* >= 0))``.
-    """
-    y, a = _check_scores(y_true, score_a)
-    _, b = _check_scores(y_true, score_b)
-    if a.size != b.size:
-        raise ValueError("score_a và score_b phải cùng độ dài")
-    n_boot = _validate_n_boot(n_boot)
-    if not 0.0 < alpha < 1.0:
-        raise ValueError("alpha phải nằm trong (0, 1)")
-    diff = auc_score(y, a) - auc_score(y, b)
-    rng = np.random.default_rng(int(seed))
-    samples = np.empty(n_boot, dtype=float)
-    for k in range(n_boot):
-        idx = _bootstrap_indices(y, rng)
-        samples[k] = auc_score(y[idx], a[idx]) - auc_score(y[idx], b[idx])
-    lo, hi = np.percentile(samples, [100.0 * alpha / 2.0, 100.0 * (1.0 - alpha / 2.0)])
-    p_low = float((np.sum(samples <= 0.0) + 1.0) / (n_boot + 1.0))
-    p_high = float((np.sum(samples >= 0.0) + 1.0) / (n_boot + 1.0))
-    p_value = float(min(1.0, 2.0 * min(p_low, p_high)))
-    return PairedBootstrapResult(
-        diff=float(diff),
-        mean_diff=float(np.mean(samples)),
-        ci_low=float(lo),
-        ci_high=float(hi),
-        p_value=p_value,
-        n_boot=n_boot,
-        samples=samples,
-    )
-
-
-# ---------------------------------------------------------------------------
-# PSI
-# ---------------------------------------------------------------------------
-
-
-def _finite_array(values: Iterable[float], name: str) -> Tuple[np.ndarray, float]:
-    arr = np.asarray(values, dtype=float).ravel()
-    if arr.size == 0:
-        raise ValueError(f"{name} rỗng")
-    finite = arr[np.isfinite(arr)]
-    if finite.size == 0:
-        raise ValueError(f"{name} không có giá trị hữu hạn")
-    return arr, float(np.median(finite))
-
-
-def _psi_with_bin_count(
-    train_values: Iterable[float],
-    test_values: Iterable[float],
-    n_bins: int = 10,
-    eps: float = 1e-6,
-) -> Tuple[float, int]:
-    """Tính PSI và số bin thực tế sau khi loại trùng biên."""
-    if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or int(n_bins) < 1:
-        raise ValueError("n_bins phải là số nguyên >= 1")
-    n_bins = int(n_bins)
-    if eps <= 0.0:
-        raise ValueError("eps phải > 0")
-    train, fill = _finite_array(train_values, "train_values")
-    test, _ = _finite_array(test_values, "test_values")
-    train = np.where(np.isfinite(train), train, fill)
-    test = np.where(np.isfinite(test), test, fill)
-
-    raw_edges = np.unique(np.quantile(train, np.linspace(0.0, 1.0, n_bins + 1)[1:-1]))
-    # Loại biên == min(train) để tránh bin 0 luôn rỗng dưới np.digitize(..., right=False).
-    edges = raw_edges[raw_edges > float(np.min(train))]
-    if edges.size == 0:
-        return 0.0, 1
-    k = int(edges.size + 1)
-    tr_counts = np.bincount(np.digitize(train, edges), minlength=k).astype(float)
-    te_counts = np.bincount(np.digitize(test, edges), minlength=k).astype(float)
-    tr_pct = np.clip(tr_counts / tr_counts.sum(), eps, None)
-    tr_pct = tr_pct / tr_pct.sum()
-    te_pct = np.clip(te_counts / te_counts.sum(), eps, None)
-    te_pct = te_pct / te_pct.sum()
-    psi_val = float(np.sum((te_pct - tr_pct) * np.log(te_pct / tr_pct)))
-    return float(max(0.0, psi_val)), k
-
-
-def population_stability_index(
-    train_values: Iterable[float],
-    test_values: Iterable[float],
-    n_bins: int = 10,
-    eps: float = 1e-6,
-) -> float:
-    """PSI = sum (p_test - p_train) * ln(p_test / p_train), bin quantile Train.
-
-    Bin rỗng được làm trơn tỷ lệ ``eps`` nên không bao giờ ``inf``. Giá trị trả
-    về luôn >= 0 (sai số làm tròn được kẹp).
-    """
-    psi_val, _ = _psi_with_bin_count(train_values, test_values, n_bins=n_bins, eps=eps)
-    return psi_val
-
-
-def psi_interpretation(psi_value: float) -> str:
-    """Diễn giải PSI: <0.1 ổn định, 0.1–0.25 cảnh báo, >0.25 dịch chuyển mạnh."""
-    v = float(psi_value)
-    if v < 0.1:
-        return "ổn định (<0.1)"
-    if v <= 0.25:
-        return "cảnh báo (0.1–0.25)"
-    return "dịch chuyển mạnh (>0.25)"
-
-
-# ---------------------------------------------------------------------------
-# Phân tích lỗi
-# ---------------------------------------------------------------------------
-
-
-def _reason_group(row: pd.Series, limit_median: float) -> str:
-    """Gán nhóm nguyên nhân theo luật nghiệp vụ, ưu tiên từ trên xuống."""
-
-    def _num(name: str, default: float) -> float:
-        val = row.get(name, default)
-        try:
-            val = float(val)
-        except (TypeError, ValueError):
-            return default
-        return val if np.isfinite(val) else default
-
-    pay0 = _num("PAY_0", 0.0)
-    total_delay = _num("TOTAL_DELAY_MONTHS", 0.0)
-    max_delay = _num("MAX_DELAY_MONTHS", 0.0)
-    util1 = _num("UTIL_1", 0.0)
-    util_avg = _num("UTIL_AVG_6M", 0.0)
-    pay_ratio = _num("PAY_RATIO_1", 1.0)
-    debt_trend = _num("DEBT_TREND_6M", 0.0)
-    limit_bal = _num("LIMIT_BAL", np.inf)
-
-    if pay0 > 0.0 or total_delay > 0.0 or max_delay > 0.0:
-        return "Lịch sử trễ hạn"
-    if util1 > 0.8 or util_avg > 0.8:
-        return "Sử dụng hạn mức cao"
-    if pay_ratio < 0.1:
-        return "Thanh toán thấp"
-    if debt_trend > 0.0:
-        return "Dư nợ tăng gần đây"
-    if np.isfinite(limit_bal) and limit_bal < float(limit_median):
-        return "Hạn mức thấp"
-    return "Khác"
-
-
-def analyze_errors(
-    y_true: Sequence[int] | np.ndarray,
-    y_score: Sequence[float] | np.ndarray,
-    tau: float,
-    feature_frame: pd.DataFrame,
-    main_features: Sequence[str],
-    k: int = 5,
-    id_col: str = "customer_id",
-    limit_median: float = 0.0,
-) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Lấy ``k`` FP và ``k`` FN tự tin nhất, xuất đặc trưng chính + nhóm lỗi.
-
-    FP tự tin = score - tau lớn; FN tự tin = tau - score lớn. Trả về
-    ``(errors_df, group_counts_df)``.
-    """
-    if not isinstance(k, (int, np.integer)) or int(k) < 1:
-        raise ValueError("k phải là số nguyên >= 1")
-    k = int(k)
-    y, s = _check_scores(y_true, y_score)
-    if len(feature_frame) != y.size:
-        raise ValueError("feature_frame phải cùng số dòng với y_true")
-    tau = float(tau)
-
-    pred_bad = s >= tau
-    actual_bad = y == 1
-    fp_mask = pred_bad & ~actual_bad
-    fn_mask = ~pred_bad & actual_bad
-
-    fp_conf = np.where(fp_mask, s - tau, -np.inf)
-    fn_conf = np.where(fn_mask, tau - s, -np.inf)
-
-    fp_order = np.argsort(-fp_conf, kind="stable")
-    fn_order = np.argsort(-fn_conf, kind="stable")
-    fp_idx = fp_order[: min(k, int(fp_mask.sum()))]
-    fn_idx = fn_order[: min(k, int(fn_mask.sum()))]
-
-    rows: List[Dict[str, object]] = []
-    for error_type, indices, conf_values in (
-        ("FP", fp_idx, fp_conf[fp_idx]),
-        ("FN", fn_idx, fn_conf[fn_idx]),
-    ):
-        for rank, (idx, conf) in enumerate(zip(indices, conf_values), start=1):
-            row_feat = feature_frame.iloc[int(idx)]
-            cid = row_feat.get(id_col, int(idx))
-            try:
-                cid = int(cid)
-            except (TypeError, ValueError):
-                cid = int(idx)
-            rec: Dict[str, object] = {
-                "customer_id": cid,
-                "error_type": error_type,
-                "rank": rank,
-                "y_true": int(y[idx]),
-                "score": float(s[idx]),
-                "tau": tau,
-                "confidence": float(conf),
-            }
-            for feat in main_features:
-                rec[feat] = row_feat.get(feat, np.nan)
-            rec["reason_group"] = _reason_group(row_feat, limit_median)
-            rows.append(rec)
-
-    expected_cols = (
-        ["customer_id", "error_type", "rank", "y_true", "score", "tau", "confidence"]
-        + list(main_features)
-        + ["reason_group", "group_count"]
-    )
-    if not rows:
-        return (
-            pd.DataFrame(columns=expected_cols),
-            pd.DataFrame(columns=["error_type", "reason_group", "count"]),
-        )
-    errors = pd.DataFrame(rows)
-
-    counts = (
-        errors.groupby(["error_type", "reason_group"], as_index=False)
-        .size()
-        .rename(columns={"size": "count"})
-        .sort_values(["error_type", "count"], ascending=[True, False])
-        .reset_index(drop=True)
-    )
-    # Gắn số lượng nhóm vào từng dòng để bảng errors_10 tự chứa thông tin đếm.
-    count_map = {
-        (str(r["error_type"]), str(r["reason_group"])): int(r["count"])
-        for _, r in counts.iterrows()
-    }
-    errors["group_count"] = [
-        count_map[(str(et), str(rg))]
-        for et, rg in zip(errors["error_type"], errors["reason_group"])
-    ]
-    return errors.reset_index(drop=True), counts
-
-
-# ---------------------------------------------------------------------------
-# Nạp dữ liệu và chia Train/Val/Test (chỉ run_final_eval gọi)
-# ---------------------------------------------------------------------------
-
-
-def _resolve_path(path: str | Path) -> Path:
-    """Tìm file dữ liệu ở đường dẫn truyền vào hoặc thư mục ``data/``."""
-    p = Path(path)
-    if p.exists():
-        return p
-    alt = Path("data") / p.name
-    if alt.exists():
-        return alt
-    raise FileNotFoundError(f"Không tìm thấy dữ liệu: {path}")
-
-
-def _load_raw_dataframe(path: str | Path) -> pd.DataFrame:
-    """Đọc Excel gốc, giữ ``customer_id``, làm sạch mã ngoại lai."""
-    p = _resolve_path(path)
-    if p.suffix.lower() == ".csv":
-        df = pd.read_csv(p)
-    else:
-        xls = pd.ExcelFile(p)
-        df = pd.read_excel(p, sheet_name=xls.sheet_names[0], header=1)
-    if TARGET not in df.columns:
-        raise ValueError(f"Thiếu cột nhãn '{TARGET}'")
-    if "ID" in df.columns:
-        df = df.rename(columns={"ID": "customer_id"})
-    else:
-        df.insert(0, "customer_id", np.arange(len(df)))
-    df["customer_id"] = df["customer_id"].astype(int)
-    df["EDUCATION"] = df["EDUCATION"].replace({0: 4, 5: 4, 6: 4})
-    df["MARRIAGE"] = df["MARRIAGE"].replace({0: 3})
-    return df.reset_index(drop=True)
-
-
-def _engineer_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Gọi hàm TV1; hỗ trợ cả tên module ``feature`` và ``features``."""
-    module = None
-    for name in ("feature", "features"):
-        try:
-            module = __import__(name)
-            break
-        except ImportError:
-            continue
-    if module is None or not hasattr(module, "engineer_features"):
-        raise ImportError("Không tìm thấy feature.engineer_features hoặc features.engineer_features")
-    return module.engineer_features(df)
-
-
-def _one_hot_features(df: pd.DataFrame) -> pd.DataFrame:
-    """One-hot SEX/EDUCATION/MARRIAGE (drop_first), giữ cột nhãn/id."""
-    cols = [c for c in ("SEX", "EDUCATION", "MARRIAGE") if c in df.columns]
-    return pd.get_dummies(df, columns=cols, drop_first=True, dtype=float)
-
-
-def _stratified_split_indices(
-    y_values: Sequence[int] | np.ndarray,
-    seed: int,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Chia phân tầng 60/20/20 khớp hoàn toàn với data_prep.py và R1–R4."""
-    from sklearn.model_selection import train_test_split
-
-    y = _to01(y_values)
-    idx_all = np.arange(y.size, dtype=int)
-    if y.size < 6:
-        raise ValueError("Chia dữ liệu rỗng: cần thêm mẫu")
-    train_idx, rest_idx, _, y_rest = train_test_split(
-        idx_all, y, test_size=0.4, stratify=y, random_state=int(seed)
-    )
-    val_idx, test_idx = train_test_split(
-        rest_idx, test_size=0.5, stratify=y_rest, random_state=int(seed)
-    )
-    if train_idx.size == 0 or val_idx.size == 0 or test_idx.size == 0:
-        raise ValueError("Chia dữ liệu rỗng: cần thêm mẫu")
-    return train_idx, val_idx, test_idx
-
-
-def _subsample_stratified(df: pd.DataFrame, max_rows: int | None, seed: int) -> pd.DataFrame:
-    """Lấy mẫu con phân tầng (dùng cho smoke test), giữ tỷ lệ lớp."""
-    if max_rows is None or int(max_rows) >= len(df):
-        return df.reset_index(drop=True)
-    max_rows = int(max_rows)
-    if max_rows < 10:
-        raise ValueError("max_rows phải >= 10")
-    y = _to01(df[TARGET].to_numpy())
-    rng = np.random.default_rng(int(seed))
-    chosen: List[np.ndarray] = []
-    for cls in np.unique(y):
-        idx = np.flatnonzero(y == cls)
-        rng.shuffle(idx)
-        n_cls = int(round(max_rows * idx.size / y.size))
-        n_cls = max(1, min(n_cls, idx.size))
-        chosen.append(idx[:n_cls])
-    out = df.iloc[np.concatenate(chosen)].reset_index(drop=True)
-    return out
+def _ensure_dirs(outdir: str | Path) -> Tuple[Path, Path]:
+    out = Path(outdir)
+    tdir, fdir = out / "tables", out / "figures"
+    tdir.mkdir(parents=True, exist_ok=True)
+    fdir.mkdir(parents=True, exist_ok=True)
+    return tdir, fdir
 
 
 def _load_data_bundle(
     data_path: str | Path,
-    group_g: int,
     seed: int,
     max_rows: int | None = None,
 ) -> Dict[str, object]:
-    """Chuẩn bị DataFrame thiết kế và chia 60/20/20 (chỉ gọi trong run_final_eval)."""
-    raw = _load_raw_dataframe(data_path)
-    raw = _subsample_stratified(raw, max_rows=max_rows, seed=seed)
-    engineered = _engineer_features(raw)
-    design = _one_hot_features(engineered)
-    y_all = _to01(design[TARGET].to_numpy())
-    tr_idx, val_idx, te_idx = _stratified_split_indices(y_all, seed=int(seed))
+    """Đọc dữ liệu, chia 60/20/20 phân tầng (SEED = 2026 + G), tạo đặc trưng không rò rỉ."""
+    from data_prep import clean_hidden_codes, load_raw_dataframe
+    from features import FeatureEngineer
 
-    engineered_set = set(ENGINEERED_FEATURES)
-    feature_cols = [
-        c for c in design.columns if c not in (TARGET, "customer_id")
-    ]
-    base_cols = [c for c in feature_cols if c not in engineered_set]
-    new_cols = list(feature_cols)
-    if len(base_cols) == 0:
-        raise ValueError("Không còn biến gốc sau one-hot")
-    if len(new_cols) <= len(base_cols):
-        raise ValueError("Không có đặc trưng mới; kiểm tra feature.engineer_features")
+    df_raw = load_raw_dataframe(str(data_path))
+    df_clean, _ = clean_hidden_codes(df_raw)
+    if max_rows is not None and max_rows < len(df_clean):
+        idx_sub, _ = train_test_split(
+            np.arange(len(df_clean)), train_size=max_rows,
+            stratify=df_clean[TARGET].values, random_state=seed,
+        )
+        df_clean = df_clean.iloc[np.sort(idx_sub)].reset_index(drop=True)
+
+    y_all = df_clean[TARGET].values.astype(int)
+    idx_all = np.arange(len(df_clean))
+    tr_idx, tmp_idx, y_tr, y_tmp = train_test_split(idx_all, y_all, test_size=0.4, stratify=y_all, random_state=seed)
+    val_idx, te_idx, y_val, y_te = train_test_split(tmp_idx, y_tmp, test_size=0.5, stratify=y_tmp, random_state=seed)
+
+    df_tr_raw = df_clean.iloc[tr_idx].reset_index(drop=True)
+    df_val_raw = df_clean.iloc[val_idx].reset_index(drop=True)
+    df_te_raw = df_clean.iloc[te_idx].reset_index(drop=True)
+
+    fe = FeatureEngineer().fit(df_tr_raw)
+    df_tr_eng = fe.transform(df_tr_raw)
+    df_val_eng = fe.transform(df_val_raw)
+    df_te_eng = fe.transform(df_te_raw)
+
     return {
-        "df_tr": design.iloc[tr_idx].reset_index(drop=True),
-        "df_val": design.iloc[val_idx].reset_index(drop=True),
-        "df_te": design.iloc[te_idx].reset_index(drop=True),
-        "y_tr": y_all[tr_idx],
-        "y_val": y_all[val_idx],
-        "y_te": y_all[te_idx],
-        "base_cols": base_cols,
-        "new_cols": new_cols,
-        "seed": int(seed),
+        "df_tr_raw": df_tr_raw, "df_val_raw": df_val_raw, "df_te_raw": df_te_raw,
+        "df_tr_eng": df_tr_eng, "df_val_eng": df_val_eng, "df_te_eng": df_te_eng,
+        "y_tr": y_tr, "y_val": y_val, "y_te": y_te,
+        "orig_cols": [c for c in df_tr_raw.columns if c != TARGET],
+        "eng_cols": [c for c in df_tr_eng.columns if c != TARGET],
     }
 
 
-# ---------------------------------------------------------------------------
-# Chuẩn hoá và các mô hình
-# ---------------------------------------------------------------------------
+def _one_hot_and_scale(
+    df_tr: pd.DataFrame, df_val: pd.DataFrame, df_te: pd.DataFrame,
+    cols: Sequence[str], drop_cols: Sequence[str] = (),
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, List[str]]:
+    use_cols = [c for c in cols if c not in set(drop_cols) and c in df_tr.columns]
+    cat_cols = [c for c in ("SEX", "EDUCATION", "MARRIAGE") if c in use_cols]
+    tr_d = pd.get_dummies(df_tr[use_cols], columns=cat_cols, drop_first=True, dtype=float) if cat_cols else df_tr[use_cols].astype(float)
+    fnames = list(tr_d.columns)
+    val_d = (pd.get_dummies(df_val[use_cols], columns=cat_cols, drop_first=True, dtype=float) if cat_cols else df_val[use_cols].astype(float)).reindex(columns=fnames, fill_value=0.0)
+    te_d = (pd.get_dummies(df_te[use_cols], columns=cat_cols, drop_first=True, dtype=float) if cat_cols else df_te[use_cols].astype(float)).reindex(columns=fnames, fill_value=0.0)
+
+    X_tr = tr_d.to_numpy(dtype=np.float64)
+    mu = X_tr.mean(axis=0)
+    sd = np.where(X_tr.std(axis=0) < 1e-12, 1.0, X_tr.std(axis=0))
+    return (X_tr - mu) / sd, (val_d.to_numpy(dtype=np.float64) - mu) / sd, (te_d.to_numpy(dtype=np.float64) - mu) / sd, fnames
 
 
-def _fit_scaler(X: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Fit median/mean/std trên Train (chỉ Train)."""
-    arr = np.asarray(X, dtype=float)
-    finite = np.isfinite(arr)
-    med = np.nanmedian(np.where(finite, arr, np.nan), axis=0)
-    med = np.where(np.isfinite(med), med, 0.0)
-    clean = np.where(finite, arr, med)
-    mean = clean.mean(axis=0)
-    std = clean.std(axis=0)
-    std = np.where(std < 1e-12, 1.0, std)
-    return med.astype(float), mean.astype(float), std.astype(float)
+def roc_curve_points(y_true: Iterable[int], y_score: Iterable[float]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    y = _to01(y_true)
+    s = np.asarray(y_score, dtype=np.float64)
+    n_pos, n_neg = int(y.sum()), int((1 - y).sum())
+    order = np.argsort(-s, kind="mergesort")
+    y_sorted, s_sorted = y[order], s[order]
+    distinct = np.r_[np.flatnonzero(np.diff(s_sorted)), y_sorted.size - 1]
+    tps = np.cumsum(y_sorted)[distinct]
+    fps = (distinct + 1) - tps
+    tpr = np.r_[0.0, tps / max(n_pos, 1)]
+    fpr = np.r_[0.0, fps / max(n_neg, 1)]
+    thr = np.r_[np.inf, s_sorted[distinct]]
+    return fpr, tpr, thr
 
 
-def _apply_scaler(
-    X: np.ndarray,
-    med: np.ndarray,
-    mean: np.ndarray,
-    std: np.ndarray,
-) -> np.ndarray:
-    """Áp median/mean/std đã học từ Train."""
-    arr = np.asarray(X, dtype=float)
-    clean = np.where(np.isfinite(arr), arr, med)
-    return (clean - mean) / std
+def auc_score(y_true: Iterable[int], y_score: Iterable[float]) -> float:
+    fpr, tpr, _ = roc_curve_points(y_true, y_score)
+    return float(np.trapezoid(tpr, fpr) if hasattr(np, "trapezoid") else np.trapz(tpr, fpr))
 
 
-def _frame_matrix(df: pd.DataFrame, cols: Sequence[str]) -> np.ndarray:
-    """Lấy ma trận float theo danh sách cột."""
-    return df[list(cols)].to_numpy(dtype=float)
+def gini_from_auc(auc: float) -> float:
+    return 2.0 * float(auc) - 1.0
 
 
-def _make_standard_score_fn(
-    cols: Sequence[str],
-    med: np.ndarray,
-    mean: np.ndarray,
-    std: np.ndarray,
-    w: np.ndarray,
-    b: float,
-    probability: bool,
-) -> Callable[[pd.DataFrame], np.ndarray]:
-    """Tạo ``predict_score`` cho mô hình tuyến tính trên biến chuẩn hoá."""
-    cols_list = list(cols)
-    w_arr = np.asarray(w, dtype=float).ravel()
-    b_val = float(b)
-
-    def score_fn(df: pd.DataFrame) -> np.ndarray:
-        Xz = _apply_scaler(_frame_matrix(df, cols_list), med, mean, std)
-        margin = Xz @ w_arr + b_val
-        return _sigmoid(margin) if probability else margin
-
-    return score_fn
+def ks_statistic(y_true: Iterable[int], y_score: Iterable[float]) -> float:
+    fpr, tpr, _ = roc_curve_points(y_true, y_score)
+    return float(np.max(np.abs(tpr - fpr)))
 
 
-def _fit_logistic(
-    df_tr: pd.DataFrame,
-    df_val: pd.DataFrame,
-    cols: Sequence[str],
-    y_tr: np.ndarray,
-    y_val: np.ndarray,
-    seed: int,
-    epochs: int,
-    lr: float = 0.1,
-    alpha: float = 1e-4,
-) -> Tuple[Callable[[pd.DataFrame], np.ndarray], np.ndarray, float, List[str]]:
-    """Fit Logistic L2 bằng ``optim_linear`` (TV2) trên Train."""
-    from optim_linear import train_logistic_regression
-
-    cols_list = list(cols)
-    Xtr = _frame_matrix(df_tr, cols_list)
-    Xval = _frame_matrix(df_val, cols_list)
-    med, mean, std = _fit_scaler(Xtr)
-    Ztr = _apply_scaler(Xtr, med, mean, std)
-    Zval = _apply_scaler(Xval, med, mean, std)
-    res = train_logistic_regression(
-        Ztr,
-        y_tr,
-        Zval,
-        y_val,
-        method="momentum",
-        lr=lr,
-        alpha=alpha,
-        epochs=int(epochs),
-        seed=int(seed),
-    )
-    w = np.asarray(res["w"], dtype=float).ravel()
-    b = float(res["b"])
-    score_fn = _make_standard_score_fn(
-        cols_list, med, mean, std, w, b, probability=True
-    )
-    return score_fn, w, b, cols_list
+def log_loss_score(y_true: Iterable[int], p_bad: Iterable[float]) -> float:
+    y = _to01(y_true)
+    p = np.clip(np.asarray(p_bad, dtype=np.float64), EPS, 1.0 - EPS)
+    return float(-np.mean(y * np.log(p) + (1.0 - y) * np.log(1.0 - p)))
 
 
-def _fit_mlp(
-    df_tr: pd.DataFrame,
-    cols: Sequence[str],
-    y_tr: np.ndarray,
-    seed: int,
-    epochs: int,
-) -> Tuple[Callable[[pd.DataFrame], np.ndarray], List[str]]:
-    """Fit MLP (TV3) trên biến mới đã chuẩn hoá Train."""
+def brier_score(y_true: Iterable[int], p_bad: Iterable[float]) -> float:
+    y = _to01(y_true)
+    p = np.asarray(p_bad, dtype=np.float64)
+    return float(np.mean((p - y) ** 2))
+
+
+def classification_metrics_at_threshold(
+    y_true: Iterable[int], score: Iterable[float], tau: float,
+    c_fp: float = C_FP_DEFAULT, c_fn: float = C_FN_DEFAULT,
+) -> Dict[str, float]:
+    y = _to01(y_true)
+    pred = (np.asarray(score, dtype=np.float64) >= float(tau)).astype(int)
+    tp = int(np.sum((pred == 1) & (y == 1)))
+    fp = int(np.sum((pred == 1) & (y == 0)))
+    fn = int(np.sum((pred == 0) & (y == 1)))
+    tn = int(np.sum((pred == 0) & (y == 0)))
+    n = len(y)
+    prec = tp / max(tp + fp, 1)
+    rec = tp / max(tp + fn, 1)
+    f1 = 2.0 * prec * rec / max(prec + rec, EPS) if (prec + rec) > 0 else 0.0
+    cost = c_fn * fn + c_fp * fp
+    return {
+        "n": n, "n_bad": tp + fn, "n_good": fp + tn,
+        "TP": tp, "FP": fp, "FN": fn, "TN": tn,
+        "precision": prec, "recall": rec, "f1": f1,
+        "accuracy": (tp + tn) / max(n, 1),
+        "intervention_rate": (tp + fp) / max(n, 1),
+        "miss_rate": fn / max(tp + fn, 1),
+        "cost": float(cost), "cost_per_customer": float(cost / max(n, 1)),
+    }
+
+
+def select_threshold_on_val(
+    y_val: Iterable[int], val_score: Iterable[float],
+    c_fp: float = C_FP_DEFAULT, c_fn: float = C_FN_DEFAULT, kind: str = "probability",
+) -> Tuple[float, float, np.ndarray, np.ndarray]:
+    y = _to01(y_val)
+    s = np.asarray(val_score, dtype=np.float64)
+    if kind == "probability":
+        grid = np.round(np.arange(0.01, 0.995, 0.005), 4)
+    else:
+        grid = np.unique(np.quantile(s, np.linspace(0.0, 1.0, 201)))
+    order = np.argsort(s, kind="mergesort")
+    s_sorted, y_sorted = s[order], y[order]
+    n_bad, n_good = int(y.sum()), int((1 - y).sum())
+    bad_pref = np.r_[0, np.cumsum(y_sorted)]
+    good_pref = np.r_[0, np.cumsum(1 - y_sorted)]
+    cut = np.searchsorted(s_sorted, grid, side="left")
+    fn_arr = bad_pref[cut]
+    fp_arr = n_good - good_pref[cut]
+    costs = c_fn * fn_arr + c_fp * fp_arr
+    best_i = int(np.argmin(costs))
+    return float(grid[best_i]), float(costs[best_i]), grid, costs
+
+
+def bootstrap_auc_ci(y_true: Iterable[int], score: Iterable[float], n_boot: int = 1000, seed: int = 2036) -> Tuple[float, float, float]:
+    y = _to01(y_true)
+    s = np.asarray(score, dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    pos_idx, neg_idx = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+    aucs = np.empty(n_boot, dtype=np.float64)
+    for b in range(n_boot):
+        idx = np.concatenate([rng.choice(pos_idx, len(pos_idx), True), rng.choice(neg_idx, len(neg_idx), True)])
+        aucs[b] = auc_score(y[idx], s[idx])
+    return auc_score(y, s), float(np.percentile(aucs, 2.5)), float(np.percentile(aucs, 97.5))
+
+
+def paired_bootstrap_auc_diff(
+    y_true: Iterable[int], score_a: Iterable[float], score_b: Iterable[float],
+    n_boot: int = 1000, seed: int = 2036,
+) -> Dict[str, object]:
+    y = _to01(y_true)
+    sa, sb = np.asarray(score_a, dtype=np.float64), np.asarray(score_b, dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    pos_idx, neg_idx = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+    diffs = np.empty(n_boot, dtype=np.float64)
+    for b in range(n_boot):
+        idx = np.concatenate([rng.choice(pos_idx, len(pos_idx), True), rng.choice(neg_idx, len(neg_idx), True)])
+        diffs[b] = auc_score(y[idx], sa[idx]) - auc_score(y[idx], sb[idx])
+    diff_obs = auc_score(y, sa) - auc_score(y, sb)
+    p_val = float((np.sum(np.abs(diffs - diffs.mean()) >= abs(diff_obs)) + 1.0) / (n_boot + 1.0)) if diff_obs != 0 else 1.0
+    p_val = float(2.0 * min(np.mean(diffs <= 0), np.mean(diffs >= 0)))
+    p_val = float(max(p_val, 1.0 / (n_boot + 1.0))) if np.all(diffs > 0) or np.all(diffs < 0) else float(2.0 * min((np.sum(diffs <= 0) + 1.0) / (n_boot + 1.0), (np.sum(diffs >= 0) + 1.0) / (n_boot + 1.0)))
+    return {
+        "auc_a": auc_score(y, sa), "auc_b": auc_score(y, sb),
+        "diff_obs": diff_obs, "diff_mean": float(diffs.mean()),
+        "ci_low": float(np.percentile(diffs, 2.5)), "ci_high": float(np.percentile(diffs, 97.5)),
+        "p_value": min(p_val, 1.0), "samples": diffs,
+    }
+
+
+def population_stability_index(expected: Iterable[float], actual: Iterable[float], n_bins: int = 10) -> Tuple[float, int]:
+    exp, act = np.asarray(expected, dtype=np.float64), np.asarray(actual, dtype=np.float64)
+    edges = np.unique(np.quantile(exp, np.linspace(0.0, 1.0, n_bins + 1)))
+    if len(edges) < 3:
+        return 0.0, 1
+    edges[0], edges[-1] = -np.inf, np.inf
+    e_cnt = np.histogram(exp, bins=edges)[0]
+    a_cnt = np.histogram(act, bins=edges)[0]
+    e_pct = np.clip(e_cnt / max(len(exp), 1), 1e-6, None)
+    a_pct = np.clip(a_cnt / max(len(act), 1), 1e-6, None)
+    return float(np.sum((a_pct - e_pct) * np.log(a_pct / e_pct))), len(edges) - 1
+
+
+def _psi_label(val: float) -> str:
+    if val < 0.1:
+        return "ổn định (<0.1)"
+    if val < 0.25:
+        return "lệch nhẹ (0.1–0.25)"
+    return "trôi mạnh (>=0.25)"
+
+
+# ===========================================================================
+# 2. R1: WOE / IV & THẺ ĐIỂM TÍN DỤNG
+# ===========================================================================
+
+@dataclass(frozen=True)
+class BinSpec:
+    variable: str
+    edges: np.ndarray
+    labels: List[str]
+    iv: float
+    monotonic: bool
+    table: pd.DataFrame
+    note: str = ""
+
+
+def _fit_bin_spec(x_tr: np.ndarray, y_tr: np.ndarray, var: str, max_bins: int = 6) -> BinSpec:
+    x = np.asarray(x_tr, dtype=np.float64)
+    y = _to01(y_tr)
+    qs = np.unique(np.quantile(x, np.linspace(0.0, 1.0, max_bins + 1)))
+    edges = np.concatenate(([-np.inf], qs[1:-1], [np.inf])) if len(qs) > 2 else np.array([-np.inf, np.inf])
+
+    def _calc_tbl(ed: np.ndarray) -> pd.DataFrame:
+        idx = np.clip(np.searchsorted(ed[1:-1], x, side="right"), 0, len(ed) - 2)
+        tot_g, tot_b = max(int((y == 0).sum()), 1), max(int((y == 1).sum()), 1)
+        rows = []
+        for b in range(len(ed) - 1):
+            m = idx == b
+            cnt = int(m.sum())
+            bad = int(y[m].sum())
+            good = cnt - bad
+            dg = (good + 0.5) / (tot_g + 0.5 * (len(ed) - 1))
+            db = (bad + 0.5) / (tot_b + 0.5 * (len(ed) - 1))
+            woe = float(np.log(dg / db))
+            lbl = f"(-inf, {ed[1]:.4g})" if b == 0 and len(ed) > 2 else (f"[{ed[-2]:.4g}, +inf)" if b == len(ed) - 2 and len(ed) > 2 else (f"[{ed[b]:.4g}, {ed[b+1]:.4g})" if len(ed) > 2 else "(-inf, +inf)"))
+            rows.append({"variable": var, "bin_id": b, "bin": lbl, "total": cnt, "good": good, "bad": bad, "bad_rate": bad / max(cnt, 1), "dist_good": dg, "dist_bad": db, "woe": woe, "iv": (dg - db) * woe})
+        return pd.DataFrame(rows)
+
+    note_parts = []
+    tbl = _calc_tbl(edges)
+    # Gộp bin nhỏ (< 5% mẫu) hoặc mất lớp
+    while len(edges) > 3 and (tbl["total"].min() < 0.05 * len(x) or (tbl["bad"] == 0).any() or (tbl["good"] == 0).any()):
+        i_min = int(np.argmin(tbl["total"].values))
+        del_pos = 1 if i_min == 0 else (len(edges) - 2 if i_min == len(tbl) - 1 else (i_min if tbl.iloc[i_min - 1]["total"] <= tbl.iloc[i_min + 1]["total"] else i_min + 1))
+        edges = np.delete(edges, del_pos)
+        tbl = _calc_tbl(edges)
+        if "gộp bin hiếm" not in note_parts:
+            note_parts.append("gộp bin hiếm")
+
+    # Gộp liền kề để đảm bảo WoE đơn điệu
+    def _mono(w: np.ndarray) -> bool:
+        d = np.diff(w)
+        return bool(np.all(d >= -1e-12) or np.all(d <= 1e-12))
+
+    merged_mono = False
+    while len(edges) > 3 and not _mono(tbl["woe"].values):
+        merged_mono = True
+        w = tbl["woe"].values
+        diffs = np.abs(np.diff(w))
+        k = int(np.argmin(diffs))
+        edges = np.delete(edges, k + 1)
+        tbl = _calc_tbl(edges)
+    if merged_mono:
+        note_parts.append("WoE không đơn điệu tự nhiên; đã gộp liền kề")
+
+    return BinSpec(var, edges, tbl["bin"].tolist(), float(tbl["iv"].sum()), _mono(tbl["woe"].values), tbl, "; ".join(note_parts))
+
+
+def _transform_woe(df: pd.DataFrame, specs: Dict[str, BinSpec], cols: Sequence[str]) -> np.ndarray:
+    mats = []
+    for c in cols:
+        sp = specs[c]
+        vals = df[c].to_numpy(dtype=np.float64)
+        idx = np.clip(np.searchsorted(sp.edges[1:-1], vals, side="right"), 0, len(sp.edges) - 2)
+        mats.append(sp.table["woe"].to_numpy(dtype=np.float64)[idx])
+    return np.column_stack(mats)
+
+
+def run_r1_scorecard(
+    data_path: str | Path = "default of credit card clients.xls",
+    outdir: str | Path = ".",
+    group_g: int = 10,
+    seed: int | None = None,
+    verbose: bool = True,
+) -> Dict[str, object]:
+    from optim_linear import predict_proba_linear, train_logistic_regression
+
+    used_seed = SEED_BASE + int(group_g) if seed is None else int(seed)
+    tdir, fdir = _ensure_dirs(outdir)
+    bundle = _load_data_bundle(data_path, seed=used_seed)
+    df_tr, df_val, df_te = bundle["df_tr_eng"], bundle["df_val_eng"], bundle["df_te_eng"]
+    y_tr, y_val, y_te = bundle["y_tr"], bundle["y_val"], bundle["y_te"]
+
+    specs = {c: _fit_bin_spec(df_tr[c].to_numpy(), y_tr, c) for c in SCORECARD_VARS}
+    iv_rows = [{"variable": c, "iv": specs[c].iv, "n_bins": len(specs[c].labels), "monotonic": specs[c].monotonic, "dropped": False, "note": specs[c].note} for c in SCORECARD_VARS]
+    iv_df = pd.DataFrame(iv_rows).sort_values("iv", ascending=False).reset_index(drop=True)
+    woe_df = pd.concat([specs[c].table for c in iv_df["variable"]], ignore_index=True)
+
+    # Huấn luyện Logistic trên WoE bằng GD tự viết (TV2) và loại biến đảo dấu do đa cộng tuyến
+    kept = list(iv_df["variable"])
+    dropped: List[str] = []
+    for _ in range(len(kept)):
+        X_tr_w = _transform_woe(df_tr, specs, kept)
+        res_w = train_logistic_regression(X_tr_w, y_tr, method="batch", lr=0.1, epochs=1500, alpha=1e-4, seed=used_seed)
+        w, b = res_w["w"], res_w["b"]
+        if np.all(w <= 1e-9) or len(kept) <= 8:
+            break
+        bad_i = int(np.argmax(w))
+        dropped.append(kept.pop(bad_i))
+
+    iv_df["dropped"] = iv_df["variable"].isin(dropped)
+    X_tr_w = _transform_woe(df_tr, specs, kept)
+    X_val_w = _transform_woe(df_val, specs, kept)
+    X_te_w = _transform_woe(df_te, specs, kept)
+    res_w = train_logistic_regression(X_tr_w, y_tr, method="batch", lr=0.1, epochs=2000, alpha=1e-4, seed=used_seed)
+    w, b = res_w["w"], res_w["b"]
+
+    pd_tr = predict_proba_linear(X_tr_w, w, b)
+    pd_val = predict_proba_linear(X_val_w, w, b)
+    pd_te = predict_proba_linear(X_te_w, w, b)
+
+    base_points = OFFSET - FACTOR * float(b)
+    score_rows = []
+    for c, wi in zip(kept, w):
+        for _, r in specs[c].table.iterrows():
+            pts = -FACTOR * float(wi) * float(r["woe"])
+            score_rows.append({"variable": c, "bin": r["bin"], "woe": float(r["woe"]), "coef": float(wi), "points": pts, "bad_rate": float(r["bad_rate"]), "total": int(r["total"])})
+    score_table = pd.DataFrame(score_rows)
+    score_table["max_points_var"] = score_table.groupby("variable")["points"].transform("max")
+
+    # Lưu CSV R1
+    woe_df.to_csv(tdir / "woe_iv.csv", index=False, encoding="utf-8-sig")
+    iv_df.to_csv(tdir / "iv_summary.csv", index=False, encoding="utf-8-sig")
+    score_table.to_csv(tdir / "score_table.csv", index=False, encoding="utf-8-sig")
+    pd.DataFrame([{"variable": c, "coef": float(wi), "iv": specs[c].iv, "sign_ok": wi <= 0, "expected_sign": "coef <= 0 (WoE = ln(%good/%bad))"} for c, wi in zip(kept, w)]).to_csv(tdir / "scorecard_coefficients.csv", index=False, encoding="utf-8-sig")
+    pd.DataFrame([
+        {"item": "PDO", "value": PDO}, {"item": "BASE_SCORE", "value": BASE_SCORE},
+        {"item": "BASE_ODDS_good_bad", "value": BASE_ODDS}, {"item": "FACTOR", "value": FACTOR},
+        {"item": "OFFSET", "value": OFFSET}, {"item": "intercept_b", "value": float(b)},
+        {"item": "base_points", "value": base_points}, {"item": "n_features_kept", "value": len(kept)},
+        {"item": "auc_train", "value": auc_score(y_tr, pd_tr)}, {"item": "auc_val", "value": auc_score(y_val, pd_val)},
+        {"item": "auc_test", "value": auc_score(y_te, pd_te)},
+    ]).to_csv(tdir / "scorecard_constants.csv", index=False, encoding="utf-8-sig")
+
+    # Chấm minh họa 3 khách hàng Test (rủi ro cao / trung bình / thấp)
+    te_scores = OFFSET + FACTOR * np.log((1.0 - np.clip(pd_te, EPS, 1.0 - EPS)) / np.clip(pd_te, EPS, 1.0 - EPS))
+    order_pd = np.argsort(pd_te)
+    pick_ids = [int(order_pd[int(0.95 * len(pd_te))]), int(order_pd[int(0.50 * len(pd_te))]), int(order_pd[int(0.05 * len(pd_te))])]
+    bands = ["high", "medium", "low"]
+    cust_sum, cust_det = [], []
+    for cid, band in zip(pick_ids, bands):
+        tot_pts = base_points
+        for c, wi in zip(kept, w):
+            sp = specs[c]
+            b_idx = int(np.clip(np.searchsorted(sp.edges[1:-1], float(df_te.iloc[cid][c]), side="right"), 0, len(sp.edges) - 2))
+            row_b = sp.table.iloc[b_idx]
+            pts = -FACTOR * float(wi) * float(row_b["woe"])
+            tot_pts += pts
+            cust_det.append({"customer_id": cid, "risk_band": band, "variable": c, "bin": row_b["bin"], "woe": float(row_b["woe"]), "points": pts})
+        cust_sum.append({"customer_id": cid, "pd": float(pd_te[cid]), "total_score": float(tot_pts), "base_points": float(base_points), "risk_band": band})
+    pd.DataFrame(cust_sum).to_csv(tdir / "test_customers_summary.csv", index=False, encoding="utf-8-sig")
+    pd.DataFrame(cust_det).to_csv(tdir / "test_customers_detail.csv", index=False, encoding="utf-8-sig")
+
+    # Vẽ 3 hình R1
+    top6 = kept[:6]
+    fig, axes = plt.subplots(2, 3, figsize=(12.5, 6.8))
+    for ax, c in zip(axes.ravel(), top6):
+        tbl = specs[c].table
+        ax.plot(range(len(tbl)), tbl["woe"], marker="o", color="#1D3557")
+        ax.axhline(0, color="gray", linestyle="--", linewidth=0.8)
+        ax.set_xticks(range(len(tbl)))
+        ax.set_xticklabels(tbl["bin"], rotation=25, ha="right", fontsize=7.5)
+        ax.set_title(f"{c} (IV={specs[c].iv:.3f})", fontsize=9.5, fontweight="bold")
+        ax.set_ylabel("WoE")
+        ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(fdir / "woe_trends.png", dpi=250, bbox_inches="tight")
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(8.8, 4.6))
+    colors = ["#9E9E9E" if d else "#2E86AB" for d in iv_df["dropped"]]
+    ax.barh(iv_df["variable"][::-1], iv_df["iv"][::-1], color=colors[::-1], edgecolor="black", linewidth=0.5)
+    ax.axvline(0.02, color="#D64045", linestyle="--", linewidth=1.0, label="Ngưỡng yếu (0.02)")
+    ax.set_xlabel("Information Value (IV)")
+    ax.set_title("Xếp hạng IV các biến đưa vào Thẻ điểm tín dụng (R1)", fontweight="bold")
+    ax.legend()
+    ax.grid(axis="x", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(fdir / "iv_bar.png", dpi=250, bbox_inches="tight")
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(8.6, 4.4))
+    ax.hist(te_scores[y_te == 0], bins=30, density=True, alpha=0.55, color="#2E86AB", label="Không vỡ nợ (0)")
+    ax.hist(te_scores[y_te == 1], bins=30, density=True, alpha=0.55, color="#D64045", label="Vỡ nợ (1)")
+    ax.set_xlabel("Điểm tín dụng (Score)")
+    ax.set_ylabel("Mật độ")
+    ax.set_title("Phân phối điểm tín dụng trên tập Test (R1)", fontweight="bold")
+    ax.legend()
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(fdir / "score_distribution.png", dpi=250, bbox_inches="tight")
+    plt.close(fig)
+
+    if verbose:
+        print(f"\n=== R1 SCORECARD === Factor={FACTOR:.4f}, Offset={OFFSET:.2f}, Base={base_points:.2f}, Test AUC={auc_score(y_te, pd_te):.4f}")
+    return {"specs": specs, "kept": kept, "dropped": dropped, "w": w, "b": float(b), "base_points": base_points, "score_table": score_table, "iv_df": iv_df}
+
+
+# ===========================================================================
+# 3. R2: SORTING SMOOTHING METHOD (SSM) & R3: CHÍNH SÁCH CHI PHÍ
+# ===========================================================================
+
+def _train_std_models(bundle: Dict[str, object], seed: int, mlp_epochs: int = 40) -> Dict[str, object]:
     from mlp import d_relu, predict_mlp_proba, relu, train_mlp
+    from optim_linear import predict_proba_linear, train_logistic_regression
 
-    cols_list = list(cols)
-    Xtr = _frame_matrix(df_tr, cols_list)
-    med, mean, std = _fit_scaler(Xtr)
-    Ztr = _apply_scaler(Xtr, med, mean, std)
-    layers = [Ztr.shape[1], 16, 8, 1]
-    params, _ = train_mlp(
-        Ztr,
-        y_tr,
-        layers,
-        act=relu,
-        d_act=d_relu,
-        method="he",
-        eta=0.1,
-        epochs=int(epochs),
-        batch_size=64,
-        lam=1e-3,
-        seed=int(seed),
-    )
+    X_tr, X_val, X_te, fnames = _one_hot_and_scale(bundle["df_tr_eng"], bundle["df_val_eng"], bundle["df_te_eng"], bundle["eng_cols"])
+    y_tr, y_val, y_te = bundle["y_tr"], bundle["y_val"], bundle["y_te"]
 
-    def score_fn(df: pd.DataFrame) -> np.ndarray:
-        Xz = _apply_scaler(_frame_matrix(df, cols_list), med, mean, std)
-        return predict_mlp_proba(Xz, params, act=relu)
+    res_log = train_logistic_regression(X_tr, y_tr, method="mini-batch", lr=0.05, epochs=40, batch_size=64, alpha=0.01, seed=seed)
+    w_log, b_log = res_log["w"], res_log["b"]
+    mlp_params, _ = train_mlp(X_tr, y_tr, [X_tr.shape[1], 32, 16, 1], act=relu, d_act=d_relu, method="he", eta=0.05, epochs=mlp_epochs, batch_size=64, lam=0.001, seed=seed)
 
-    return score_fn, cols_list
+    return {
+        "X_tr": X_tr, "X_val": X_val, "X_te": X_te, "fnames": fnames,
+        "w_log": w_log, "b_log": b_log, "mlp_params": mlp_params,
+        "val_pd": {"Logistic": predict_proba_linear(X_val, w_log, b_log), "MLP": predict_mlp_proba(X_val, mlp_params, act=relu)},
+        "test_pd": {"Logistic": predict_proba_linear(X_te, w_log, b_log), "MLP": predict_mlp_proba(X_te, mlp_params, act=relu)},
+    }
 
 
-def _fit_perceptron_variant(
-    df_tr: pd.DataFrame,
-    cols: Sequence[str],
-    y_tr: np.ndarray,
-    seed: int,
-    max_epochs: int,
-    pocket: bool,
-) -> Tuple[Callable[[pd.DataFrame], np.ndarray], np.ndarray, List[str]]:
-    """PLA/Pocket tự cài tương đương ``perceptron.py`` nhưng đếm lỗi theo epoch.
+def _compute_ssm(y_true: np.ndarray, pd_pred: np.ndarray, n: int = 50, n_bins: int = 10) -> Dict[str, object]:
+    order = np.argsort(pd_pred, kind="mergesort")
+    y_s, p_s = y_true[order].astype(np.float64), pd_pred[order].astype(np.float64)
+    cs = np.r_[0.0, np.cumsum(y_s)]
+    idx = np.arange(n, len(y_s) - n)
+    p_smooth = (cs[idx + n + 1] - cs[idx - n]) / float(2 * n + 1)
+    x_mid = p_s[idx]
+    B, A = np.polyfit(x_mid, p_smooth, 1)
+    y_hat_lin = A + B * x_mid
+    ss_res = float(np.sum((p_smooth - y_hat_lin) ** 2))
+    ss_tot = float(np.sum((p_smooth - p_smooth.mean()) ** 2))
+    r2 = 1.0 - ss_res / max(ss_tot, EPS)
 
-    Điểm trả về là khoảng cách có dấu ``w^T x + b`` (margin). Cách tối ưu
-    theo epoch giúp chạy được trên 30.000 mẫu mà vẫn giữ đúng luật cập nhật.
-    """
-    cols_list = list(cols)
-    Xtr = _frame_matrix(df_tr, cols_list)
-    med, mean, std = _fit_scaler(Xtr)
-    Ztr = _apply_scaler(Xtr, med, mean, std)
-    y_pm1 = np.where(_to01(y_tr) == 1, 1.0, -1.0)
-    n, d = Ztr.shape
-    rng = np.random.default_rng(int(seed))
-    w = np.zeros(d, dtype=float)
-    b = 0.0
-    best_w = w.copy()
-    best_b = b
-    best_err = int(np.sum(y_pm1 * (Ztr @ w + b) <= 0.0))
-
-    for _ in range(int(max_epochs)):
-        idx = rng.permutation(n)
-        updates = 0
-        for i in idx:
-            if y_pm1[i] * (Ztr[i] @ w + b) <= 0.0:
-                w = w + y_pm1[i] * Ztr[i]
-                b = b + y_pm1[i]
-                updates += 1
-        err = int(np.sum(y_pm1 * (Ztr @ w + b) <= 0.0))
-        if pocket and err < best_err:
-            best_err = err
-            best_w = w.copy()
-            best_b = b
-        if not pocket and updates == 0:
-            break
-        if pocket and best_err == 0:
-            break
-
-    if pocket:
-        w = best_w
-        b = best_b
-    score_fn = _make_standard_score_fn(
-        cols_list, med, mean, std, w, b, probability=False
-    )
-    return score_fn, w, cols_list
+    # Reliability bins (equal-count quantiles)
+    edges = np.unique(np.quantile(pd_pred, np.linspace(0.0, 1.0, n_bins + 1)))
+    edges[0], edges[-1] = -np.inf, np.inf
+    bin_id = np.clip(np.searchsorted(edges[1:-1], pd_pred, side="right"), 0, len(edges) - 2)
+    rel_rows = [{"bin": b, "count": int((bin_id == b).sum()), "mean_pd": float(pd_pred[bin_id == b].mean()), "mean_y": float(y_true[bin_id == b].mean())} for b in range(len(edges) - 1)]
+    return {"x": x_mid, "p_smooth": p_smooth, "A": float(A), "B": float(B), "R2": float(r2), "brier_pd": brier_score(y_true, pd_pred), "brier_smoothed": float(np.mean((x_mid - p_smooth) ** 2)), "reliability": pd.DataFrame(rel_rows)}
 
 
-def _fit_woe(
-    df_tr: pd.DataFrame,
-    y_tr: np.ndarray,
-    seed: int,
-    epochs: int,
-) -> Tuple[Callable[[pd.DataFrame], np.ndarray], np.ndarray, List[str], object, object]:
-    """Fit thẻ điểm WoE bằng ``scorecard`` (R1), chỉ trên Train."""
-    import scorecard as sc
+def run_r2_ssm(
+    data_path: str | Path = "default of credit card clients.xls",
+    outdir: str | Path = ".",
+    group_g: int = 10,
+    seed: int | None = None,
+    mlp_epochs: int = 40,
+    n: int = 50,
+    verbose: bool = True,
+    models: Dict[str, object] | None = None,
+    bundle: Dict[str, object] | None = None,
+) -> Dict[str, object]:
+    used_seed = SEED_BASE + int(group_g) if seed is None else int(seed)
+    tdir, fdir = _ensure_dirs(outdir)
+    bundle = bundle or _load_data_bundle(data_path, seed=used_seed)
+    models = models or _train_std_models(bundle, seed=used_seed, mlp_epochs=mlp_epochs)
+    y_te = bundle["y_te"]
 
-    y_pm1 = np.where(_to01(y_tr) == 1, 1, -1)
-    spec, _ = sc.build_woe_table(
-        df_tr,
-        y_pm1,
-        features=sc.DEFAULT_FEATURES,
-        verbose=False,
-    )
-    if not spec.features:
-        raise RuntimeError("WoE không còn biến nào sau binning")
-    Xw_tr = sc.transform_woe(df_tr, spec)
-    model, kept, dropped = sc.fit_scorecard_model(
-        Xw_tr,
-        y_pm1,
-        spec.features,
-        alpha=1e-4,
-        epochs=int(epochs),
-        lr=0.5,
-        backend="auto",
-        seed=int(seed),
-        drop_positive_coef=True,
-    )
-    if dropped:
-        spec.features = kept
-    if not spec.features:
-        raise RuntimeError("WoE bị loại toàn bộ biến")
+    rows, rel_rows = [], []
+    ssm_res: Dict[str, Dict[str, object]] = {}
+    for name in ("Logistic", "MLP"):
+        res = _compute_ssm(y_te, models["test_pd"][name], n=n)
+        ssm_res[name] = res
+        rows.append({"model": name, "n": n, "N": len(y_te), "n_points": len(res["x"]), "A": res["A"], "B": res["B"], "R2": res["R2"], "Brier_PD": res["brier_pd"], "Brier_smoothed": res["brier_smoothed"], "warning": ""})
+        r_df = res["reliability"].copy()
+        r_df.insert(0, "model", name)
+        rel_rows.append(r_df)
 
-    def score_fn(df: pd.DataFrame) -> np.ndarray:
-        Xw = sc.transform_woe(df, spec)
-        return sc.predict_pd(Xw[spec.features], model)
+        fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.4))
+        axes[0].scatter(res["x"], res["p_smooth"], s=8, alpha=0.4, color="#2E86AB", label="SSM (n=50)")
+        xs = np.linspace(0, max(float(res["x"].max()), 0.8), 100)
+        axes[0].plot(xs, res["A"] + res["B"] * xs, color="#D64045", linewidth=2.0, label=f"y={res['A']:+.3f}+{res['B']:.3f}x (R²={res['R2']:.4f})")
+        axes[0].plot(xs, xs, color="black", linestyle="--", linewidth=1.0, label="y = x")
+        axes[0].set_xlabel("PD dự báo"); axes[0].set_ylabel("PD thực làm trơn (P_i)")
+        axes[0].set_title(f"(a) SSM — {name}", fontweight="bold"); axes[0].legend(fontsize=8.5); axes[0].grid(alpha=0.3)
 
-    w = np.asarray(model["w"], dtype=float).ravel()
-    return score_fn, w, list(spec.features), spec, model
+        axes[1].plot(r_df["mean_pd"], r_df["mean_y"], marker="o", color="#1D3557", label=f"Brier={res['brier_pd']:.4f}")
+        axes[1].plot([0, 1], [0, 1], color="black", linestyle="--", linewidth=1.0, label="Hiệu chỉnh hoàn hảo")
+        axes[1].set_xlabel("PD trung bình theo nhóm"); axes[1].set_ylabel("Tỉ lệ vỡ nợ thực tế")
+        axes[1].set_title(f"(b) Reliability Diagram — {name}", fontweight="bold"); axes[1].legend(fontsize=8.5); axes[1].grid(alpha=0.3)
+        fig.tight_layout()
+        fig.savefig(fdir / f"r2_ssm_{name.lower()}.png", dpi=250, bbox_inches="tight")
+        plt.close(fig)
 
-
-# ---------------------------------------------------------------------------
-# Vẽ hình
-# ---------------------------------------------------------------------------
+    summary = pd.DataFrame(rows)
+    summary.to_csv(tdir / "r2_ssm.csv", index=False, encoding="utf-8-sig")
+    pd.concat(rel_rows, ignore_index=True).to_csv(tdir / "r2_reliability.csv", index=False, encoding="utf-8-sig")
+    if verbose:
+        print(f"\n=== R2 SSM ===\n{summary.to_string(index=False)}")
+    return {"summary": summary, "ssm": ssm_res}
 
 
-def _plot_roc_all(
-    curves: Dict[str, Tuple[np.ndarray, np.ndarray, float]],
-    path: str | Path,
-) -> None:
-    """Vẽ ROC của tất cả mô hình, lưu dpi=200."""
-    import matplotlib
+def run_r3_cost_policy(
+    data_path: str | Path = "default of credit card clients.xls",
+    outdir: str | Path = ".",
+    group_g: int = 10,
+    seed: int | None = None,
+    c_fp: float = C_FP_DEFAULT,
+    c_fn: float = C_FN_DEFAULT,
+    mlp_epochs: int = 40,
+    verbose: bool = True,
+    models: Dict[str, object] | None = None,
+    bundle: Dict[str, object] | None = None,
+) -> Dict[str, object]:
+    used_seed = SEED_BASE + int(group_g) if seed is None else int(seed)
+    tdir, fdir = _ensure_dirs(outdir)
+    bundle = bundle or _load_data_bundle(data_path, seed=used_seed)
+    models = models or _train_std_models(bundle, seed=used_seed, mlp_epochs=mlp_epochs)
+    y_val, y_te = bundle["y_val"], bundle["y_te"]
+    tau_star = c_fp / (c_fp + c_fn)
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    rows = []
+    fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.6))
+    colors = {"Logistic": "#2E86AB", "MLP": "#D64045"}
+    for name in ("Logistic", "MLP"):
+        tau_emp, _, grid, val_costs = select_threshold_on_val(y_val, models["val_pd"][name], c_fp=c_fp, c_fn=c_fn)
+        policies = [("theoretical", tau_star, f"tau* = {tau_star:.4f}"), ("empirical", tau_emp, f"tau_emp = {tau_emp:.4f} (chọn trên Val)"), ("none", 1.0, "baseline: không can thiệp"), ("all", 0.0, "baseline: can thiệp tất cả")]
+        for pol, tau, note in policies:
+            m = classification_metrics_at_threshold(y_te, models["test_pd"][name], tau, c_fp=c_fp, c_fn=c_fn)
+            rows.append({"model": name, "policy": pol, "tau": tau, "n": m["n"], "n_bad": m["n_bad"], "n_good": m["n_good"], "cost": m["cost"], "cost_per_customer": m["cost_per_customer"], "FN": m["FN"], "FP": m["FP"], "TP": m["TP"], "TN": m["TN"], "precision": m["precision"], "recall": m["recall"], "intervention_rate": m["intervention_rate"], "miss_rate": m["miss_rate"], "note": note})
 
-    fig, ax = plt.subplots(figsize=(7.2, 5.6))
-    for name, (fpr, tpr, auc_val) in curves.items():
-        ax.plot(fpr, tpr, linewidth=1.7, label=f"{name} (AUC={auc_val:.4f})")
-    ax.plot([0, 1], [0, 1], "k--", linewidth=1.0, label="Ngẫu nhiên (AUC=0.5)")
-    ax.set_xlim(0.0, 1.0)
-    ax.set_ylim(0.0, 1.0)
-    ax.set_xlabel("False Positive Rate")
-    ax.set_ylabel("True Positive Rate")
-    ax.set_title("ROC trên Test - tất cả mô hình")
-    ax.grid(alpha=0.3)
-    ax.legend(fontsize=7, loc="lower right")
+        # Đường chiến lược trên Test & đường chi phí trên Val
+        taus_s = np.linspace(0.01, 0.99, 99)
+        ir, mr = zip(*[(classification_metrics_at_threshold(y_te, models["test_pd"][name], t)["intervention_rate"], classification_metrics_at_threshold(y_te, models["test_pd"][name], t)["miss_rate"]) for t in taus_s])
+        axes[0].plot(ir, mr, color=colors[name], linewidth=2.0, label=name)
+        axes[1].plot(grid, val_costs / len(y_val), color=colors[name], linewidth=2.0, label=f"{name} (tau_emp={tau_emp:.3f})")
+
+    axes[0].set_xlabel("Tỉ lệ khách hàng bị can thiệp"); axes[0].set_ylabel("Tỉ lệ vỡ nợ bị bỏ sót (Miss rate)")
+    axes[0].set_title("(a) Đường chiến lược can thiệp (Test)", fontweight="bold"); axes[0].legend(); axes[0].grid(alpha=0.3)
+    axes[1].axvline(tau_star, color="black", linestyle="--", label=f"tau* = {tau_star:.3f}")
+    axes[1].set_xlabel("Ngưỡng quyết định τ"); axes[1].set_ylabel("Chi phí bình quân / khách hàng (Val)")
+    axes[1].set_title("(b) Chi phí kỳ vọng theo ngưỡng (Val)", fontweight="bold"); axes[1].legend(); axes[1].grid(alpha=0.3)
     fig.tight_layout()
-    fig.savefig(path, dpi=200)
+    fig.savefig(fdir / "r3_strategy.png", dpi=250, bbox_inches="tight")
     plt.close(fig)
 
-
-def _plot_bootstrap_diff(
-    paired: PairedBootstrapResult,
-    name_a: str,
-    name_b: str,
-    path: str | Path,
-) -> None:
-    """Vẽ phân phối bootstrap của chênh lệch AUC và CI 95%."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    fig, ax = plt.subplots(figsize=(7.6, 4.6))
-    ax.hist(
-        paired.samples,
-        bins=40,
-        color="#1f77b4",
-        alpha=0.75,
-        edgecolor="white",
-        label="Chênh lệch bootstrap",
-    )
-    ax.axvline(paired.diff, color="#d62728", linewidth=2.0, label=f"Quan sát = {paired.diff:+.4f}")
-    ax.axvline(paired.ci_low, color="#2ca02c", linestyle="--", linewidth=1.5, label="CI 2.5%")
-    ax.axvline(paired.ci_high, color="#2ca02c", linestyle="--", linewidth=1.5, label="CI 97.5%")
-    ax.axvline(0.0, color="black", linestyle=":", linewidth=1.5, label="0")
-    ax.set_xlabel(f"AUC({name_a}) - AUC({name_b})")
-    ax.set_ylabel("Số lần bootstrap")
-    ax.set_title(
-        f"Bootstrap ghép cặp: {name_a} - {name_b} "
-        f"(CI 95% [{paired.ci_low:+.4f}, {paired.ci_high:+.4f}], p={paired.p_value:.4f})"
-    )
-    ax.grid(alpha=0.3)
-    ax.legend(fontsize=7)
-    fig.tight_layout()
-    fig.savefig(path, dpi=200)
-    plt.close(fig)
+    summary = pd.DataFrame(rows)
+    summary.to_csv(tdir / "r3_cost.csv", index=False, encoding="utf-8-sig")
+    if verbose:
+        print(f"\n=== R3 COST POLICY === tau*={tau_star:.4f}\n{summary[['model','policy','tau','cost','intervention_rate','miss_rate']].to_string(index=False)}")
+    return {"summary": summary, "tau_star": tau_star}
 
 
-# ---------------------------------------------------------------------------
-# Pipeline đánh giá cuối
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# 4. R4: GIẢI THÍCH (XAI) & CÔNG BẰNG (FAIRNESS)
+# ===========================================================================
+
+def run_r4_explain_fair(
+    data_path: str | Path = "default of credit card clients.xls",
+    outdir: str | Path = ".",
+    group_g: int = 10,
+    seed: int | None = None,
+    k_customers: int = 5,
+    verbose: bool = True,
+    r1_res: Dict[str, object] | None = None,
+    models: Dict[str, object] | None = None,
+    bundle: Dict[str, object] | None = None,
+) -> Dict[str, object]:
+    from mlp import backward, forward, predict_mlp_proba, relu, d_relu, train_mlp
+    from optim_linear import predict_proba_linear, train_logistic_regression
+
+    used_seed = SEED_BASE + int(group_g) if seed is None else int(seed)
+    tdir, fdir = _ensure_dirs(outdir)
+    bundle = bundle or _load_data_bundle(data_path, seed=used_seed)
+    r1_res = r1_res or run_r1_scorecard(data_path, outdir, group_g=group_g, seed=used_seed, verbose=False)
+    models = models or _train_std_models(bundle, seed=used_seed)
+
+    df_tr, df_val, df_te = bundle["df_tr_eng"], bundle["df_val_eng"], bundle["df_te_eng"]
+    y_tr, y_val, y_te = bundle["y_tr"], bundle["y_val"], bundle["y_te"]
+
+    # (a) 5 khách hàng rủi ro cao nhất từ thẻ điểm & đối chiếu gradient*input của MLP
+    specs, kept, w_sc, b_sc = r1_res["specs"], r1_res["kept"], r1_res["w"], r1_res["b"]
+    X_te_w = _transform_woe(df_te, specs, kept)
+    pd_sc = _sigmoid(X_te_w @ w_sc + b_sc)
+    top_ids = np.argsort(-pd_sc, kind="mergesort")[:k_customers]
+
+    # Gradient * input cho MLP trên mẫu top_ids
+    X_te_std = models["X_te"]
+    fnames = models["fnames"]
+    mlp_params = models["mlp_params"]
+    Z_top, cache = forward(X_te_std[top_ids], mlp_params, act=relu)
+    # Truyền ngược ∂Z_out/∂X = W^(1)^T (delta^(1))
+    delta = np.ones((len(top_ids), 1), dtype=np.float64)
+    for l in range(len(mlp_params) - 1, -1, -1):
+        W_l = mlp_params[l][0]
+        if l < len(mlp_params) - 1:
+            delta = delta * d_relu(cache[l][0])
+        delta = delta @ W_l
+    attr_mlp = np.abs(delta * X_te_std[top_ids])
+
+    reason_rows = []
+    for row_i, cid in enumerate(top_ids):
+        sc_items = []
+        tot_pts = float(r1_res["base_points"])
+        for c, wi in zip(kept, w_sc):
+            sp = specs[c]
+            bi = int(np.clip(np.searchsorted(sp.edges[1:-1], float(df_te.iloc[cid][c]), side="right"), 0, len(sp.edges) - 2))
+            rb = sp.table.iloc[bi]
+            pts = -FACTOR * float(wi) * float(rb["woe"])
+            max_p = float((-FACTOR * float(wi) * sp.table["woe"]).max())
+            tot_pts += pts
+            sc_items.append((c, rb["bin"], pts, max_p, max_p - pts))
+        sc_items.sort(key=lambda t: t[4], reverse=True)
+        sc_top3 = [t[0] for t in sc_items[:3]]
+
+        # Top 3 đặc trưng MLP (gom One-Hot về tên gốc nếu cần)
+        mlp_scores: Dict[str, float] = {}
+        for fn, val in zip(fnames, attr_mlp[row_i]):
+            base_fn = fn.split("_")[0] if fn.startswith(("SEX_", "EDUCATION_", "MARRIAGE_")) else fn
+            mlp_scores[base_fn] = mlp_scores.get(base_fn, 0.0) + float(val)
+        mlp_top3 = [k for k, _ in sorted(mlp_scores.items(), key=lambda kv: kv[1], reverse=True)[:3]]
+        ov = len(set(sc_top3) & set(mlp_top3))
+        for rk, (c, b_lbl, pts, max_p, lost) in enumerate(sc_items[:3], start=1):
+            c_vi = VAR_VI.get(c, c)
+            reason_rows.append({
+                "customer_id": int(cid), "rank": rk, "pd": float(pd_sc[cid]), "total_score": tot_pts,
+                "variable": c, "variable_vi": c_vi, "bin": b_lbl, "points": pts, "max_points": max_p, "points_lost": lost,
+                "reason_vi": f"{c_vi} = {b_lbl} chỉ đạt {pts:.2f}/{max_p:.2f} điểm, mất {lost:.2f} điểm",
+                "scorecard_top3": "|".join(sc_top3), "mlp_top3": "|".join(mlp_top3),
+                "overlap_count": ov, "overlap_ratio": ov / 3.0, "y_true": int(y_te[cid]),
+            })
+    reason_df = pd.DataFrame(reason_rows)
+    reason_df.to_csv(tdir / "r4_reasons.csv", index=False, encoding="utf-8-sig")
+
+    # (b) Fairness: So sánh có và không dùng SEX, MARRIAGE, AGE
+    sex_te = df_te["SEX"].to_numpy(dtype=int)
+    X_tr_ns, X_val_ns, X_te_ns, fnames_ns = _one_hot_and_scale(df_tr, df_val, df_te, bundle["eng_cols"], drop_cols=SENSITIVE_COLS)
+    res_ns = train_logistic_regression(X_tr_ns, y_tr, method="mini-batch", lr=0.05, epochs=40, batch_size=64, alpha=0.01, seed=used_seed)
+    w_ns, b_ns = res_ns["w"], res_ns["b"]
+    mlp_ns, _ = train_mlp(X_tr_ns, y_tr, [X_tr_ns.shape[1], 32, 16, 1], act=relu, d_act=d_relu, method="he", eta=0.05, epochs=40, batch_size=64, lam=0.001, seed=used_seed)
+
+    fair_variants = [
+        ("Logistic", "before", models["val_pd"]["Logistic"], models["test_pd"]["Logistic"]),
+        ("Logistic", "after", predict_proba_linear(X_val_ns, w_ns, b_ns), predict_proba_linear(X_te_ns, w_ns, b_ns)),
+        ("MLP", "before", models["val_pd"]["MLP"], models["test_pd"]["MLP"]),
+        ("MLP", "after", predict_mlp_proba(X_val_ns, mlp_ns, act=relu), predict_mlp_proba(X_te_ns, mlp_ns, act=relu)),
+    ]
+    fair_rows = []
+    for m_name, var_name, p_val, p_te in fair_variants:
+        tau, _, _, _ = select_threshold_on_val(y_val, p_val, c_fp=C_FP_DEFAULT, c_fn=C_FN_DEFAULT)
+        all_auc = auc_score(y_te, p_te)
+        grp_stats = {}
+        for sx in (1, 2):
+            m = sex_te == sx
+            cm = classification_metrics_at_threshold(y_te[m], p_te[m], tau)
+            fpr_g = cm["FP"] / max(cm["FP"] + cm["TN"], 1)
+            tpr_g = cm["TP"] / max(cm["TP"] + cm["FN"], 1)
+            grp_stats[sx] = (cm["intervention_rate"], tpr_g, fpr_g)
+            fair_rows.append({"model": m_name, "variant": var_name, "group": f"SEX={sx}", "n": cm["n"], "n_bad": cm["n_bad"], "n_good": cm["n_good"], "auc": auc_score(y_te[m], p_te[m]), "flag_rate": cm["intervention_rate"], "miss_rate": cm["miss_rate"], "fpr": fpr_g, "tpr": tpr_g, "tau": tau, "overall_auc": all_auc, "demographic_parity_diff": np.nan, "equal_opportunity_diff": np.nan, "fpr_diff": np.nan})
+        cm_all = classification_metrics_at_threshold(y_te, p_te, tau)
+        fair_rows.append({"model": m_name, "variant": var_name, "group": "diff", "n": cm_all["n"], "n_bad": cm_all["n_bad"], "n_good": cm_all["n_good"], "auc": all_auc, "flag_rate": cm_all["intervention_rate"], "miss_rate": np.nan, "fpr": np.nan, "tpr": np.nan, "tau": tau, "overall_auc": all_auc, "demographic_parity_diff": abs(grp_stats[1][0] - grp_stats[2][0]), "equal_opportunity_diff": abs(grp_stats[1][1] - grp_stats[2][1]), "fpr_diff": abs(grp_stats[1][2] - grp_stats[2][2])})
+    fair_df = pd.DataFrame(fair_rows)
+    fair_df.to_csv(tdir / "r4_fairness.csv", index=False, encoding="utf-8-sig")
+
+    # Tương quan proxy trên Train giữa các biến còn lại với SEX, MARRIAGE, AGE
+    proxy_rows = []
+    for s_col in SENSITIVE_COLS:
+        s_vals = df_tr[s_col].to_numpy(dtype=np.float64)
+        for j, fn in enumerate(fnames_ns):
+            x_v = X_tr_ns[:, j]
+            if s_col == "MARRIAGE":
+                cats = df_tr[s_col].to_numpy()
+                mu_all = x_v.mean()
+                ss_tot = float(np.sum((x_v - mu_all) ** 2))
+                ss_bet = float(sum((cats == c).sum() * (x_v[cats == c].mean() - mu_all) ** 2 for c in np.unique(cats)))
+                val, met = float(np.sqrt(ss_bet / max(ss_tot, EPS))), "eta"
+            else:
+                r = float(np.corrcoef(s_vals, x_v)[0, 1]) if np.std(x_v) > 1e-12 else 0.0
+                val, met = r, "pearson_r"
+            proxy_rows.append({"sensitive": s_col, "feature": fn, "metric": met, "correlation": val, "abs_correlation": abs(val)})
+    proxy_df = pd.DataFrame(proxy_rows).sort_values(["sensitive", "abs_correlation"], ascending=[True, False]).reset_index(drop=True)
+    proxy_df.to_csv(tdir / "r4_proxy.csv", index=False, encoding="utf-8-sig")
+
+    # Vẽ 3 hình R4
+    top_loss = reason_df.groupby("variable")["points_lost"].sum().sort_values()
+    fig, ax = plt.subplots(figsize=(8.6, 4.2))
+    ax.barh(top_loss.index, top_loss.values, color="#E76F51", edgecolor="black", linewidth=0.5)
+    ax.set_xlabel("Tổng điểm bị kéo xuống (5 khách hàng PD cao nhất)")
+    ax.set_title("Nguyên nhân kéo điểm xuống hàng đầu từ Thẻ điểm (R4a)", fontweight="bold")
+    ax.grid(axis="x", alpha=0.3)
+    fig.tight_layout(); fig.savefig(fdir / "r4_reasons.png", dpi=250, bbox_inches="tight"); plt.close(fig)
+
+    sub_f = fair_df[fair_df["group"] != "diff"]
+    fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.3))
+    for ax, col_m, ttl in zip(axes, ["flag_rate", "miss_rate"], ["Tỉ lệ bị gắn cờ (Flag rate)", "Tỉ lệ bỏ sót vỡ nợ (Miss rate)"]):
+        piv = sub_f.pivot(index="model", columns=["variant", "group"], values=col_m)
+        piv.plot(kind="bar", ax=ax, rot=0)
+        ax.set_title(ttl, fontweight="bold"); ax.grid(axis="y", alpha=0.3); ax.legend(fontsize=7.2)
+    fig.tight_layout(); fig.savefig(fdir / "r4_fairness.png", dpi=250, bbox_inches="tight"); plt.close(fig)
+
+    top_px = proxy_df.groupby("sensitive").head(5)
+    fig, ax = plt.subplots(figsize=(9.0, 4.6))
+    ax.barh([f"{r['sensitive']} ~ {r['feature']}" for _, r in top_px.iloc[::-1].iterrows()], top_px["abs_correlation"].iloc[::-1], color="#457B9D", edgecolor="black", linewidth=0.5)
+    ax.set_xlabel("|Tương quan| với thuộc tính nhạy cảm (Train)")
+    ax.set_title("Top biến đại diện (Proxy) còn lại sau khi bỏ SEX, MARRIAGE, AGE", fontweight="bold")
+    ax.grid(axis="x", alpha=0.3)
+    fig.tight_layout(); fig.savefig(fdir / "r4_proxy.png", dpi=250, bbox_inches="tight"); plt.close(fig)
+
+    if verbose:
+        print(f"\n=== R4 EXPLAIN & FAIRNESS === Overlap Top-3={reason_df.drop_duplicates('customer_id')['overlap_ratio'].mean():.2%}")
+    return {"reason_df": reason_df, "fair_df": fair_df, "proxy_df": proxy_df}
 
 
-def _reset_eval_state() -> None:
-    """Chỉ dùng trong test để giải phóng trạng thái 'đã dùng Test'."""
-    _EVAL_STATE["consumed"] = False
-
-
-def _main_feature_names(
-    artifacts: Sequence[ModelArtifacts],
-    df_te: pd.DataFrame,
-    k: int = 5,
-) -> List[str]:
-    """Chọn top-k đặc trưng chính theo |hệ số| Logistic biến mới (fit Train)."""
-    target = None
-    for art in artifacts:
-        if art.name == "Logistic (biến mới)" and art.coef is not None:
-            target = art
-            break
-    if target is None or target.coef is None or len(target.feature_names) == 0:
-        fallback = [
-            "LIMIT_BAL",
-            "PAY_0",
-            "BILL_AMT1",
-            "PAY_AMT1",
-            "UTIL_1",
-        ]
-        return [f for f in fallback if f in df_te.columns][:k]
-    order = np.argsort(-np.abs(np.asarray(target.coef, dtype=float)))[:k]
-    names = [target.feature_names[int(i)] for i in order]
-    return [n for n in names if n in df_te.columns]
-
+# ===========================================================================
+# 5. B9: ĐÁNH GIÁ TỔNG HỢP TẬP TEST (1 LẦN), BOOTSTRAP, 10 LỖI & PSI
+# ===========================================================================
 
 def run_final_eval(
     data_path: str | Path = "default of credit card clients.xls",
@@ -1168,385 +812,154 @@ def run_final_eval(
     group_g: int = 10,
     seed: int | None = None,
     n_boot: int = 1000,
-    max_rows: int | None = None,
-    logistic_epochs: int = 1000,
-    woe_epochs: int = 2000,
-    mlp_epochs: int = 50,
-    perceptron_epochs: int = 20,
     c_fp: float = C_FP_DEFAULT,
     c_fn: float = C_FN_DEFAULT,
     verbose: bool = True,
-    save_txt: bool = True,
+    r1_res: Dict[str, object] | None = None,
+    models: Dict[str, object] | None = None,
+    bundle: Dict[str, object] | None = None,
 ) -> Dict[str, object]:
-    """Chạy đánh giá Test tổng hợp cho 7 mô hình R1–R4.
-
-    Test chỉ được chấm đúng một lần ở cuối hàm. Gọi lại hàm này trong cùng
-    tiến trình sẽ raise ``RuntimeError``. Trả về dict gồm ``summary``,
-    ``artifacts``, ``bootstrap``, ``paired``, ``errors``, ``psi``.
-    """
     if _EVAL_STATE["consumed"]:
-        raise RuntimeError(
-            "run_final_eval đã dùng Test trong tiến trình này; "
-            "không được gọi lại để tránh rò rỉ dữ liệu."
-        )
-
-    seed_used = SEED_BASE + int(group_g) if seed is None else int(seed)
-    outdir = Path(outdir)
-    tables_dir = outdir / "tables"
-    figures_dir = outdir / "figures"
-    tables_dir.mkdir(parents=True, exist_ok=True)
-    figures_dir.mkdir(parents=True, exist_ok=True)
-
-    bundle = _load_data_bundle(
-        data_path, group_g=group_g, seed=seed_used, max_rows=max_rows
-    )
-    df_tr = bundle["df_tr"]  # type: ignore[assignment]
-    df_val = bundle["df_val"]  # type: ignore[assignment]
-    df_te = bundle["df_te"]  # type: ignore[assignment]
-    y_tr = np.asarray(bundle["y_tr"])  # type: ignore[arg-type]
-    y_val = np.asarray(bundle["y_val"])  # type: ignore[arg-type]
-    y_te = np.asarray(bundle["y_te"])  # type: ignore[arg-type]
-    base_cols = list(bundle["base_cols"])  # type: ignore[arg-type]
-    new_cols = list(bundle["new_cols"])  # type: ignore[arg-type]
-
-    if len(np.unique(y_tr)) < 2 or len(np.unique(y_val)) < 2 or len(np.unique(y_te)) < 2:
-        raise ValueError("Train/Val/Test phải có đủ hai lớp")
-
-    artifacts: List[ModelArtifacts] = []
-
-    # 1) Majority baseline: score = tỷ lệ vỡ nợ Train, ngưỡng 0.5 (luật đa số).
-    p_major = float(np.mean(y_tr))
-    majority_fn: Callable[[pd.DataFrame], np.ndarray] = (
-        lambda df, p=p_major: np.full(len(df), p, dtype=float)
-    )
-    artifacts.append(
-        ModelArtifacts(
-            name="Majority baseline",
-            kind="probability",
-            score_fn=majority_fn,
-            train_score=majority_fn(df_tr),
-            val_score=majority_fn(df_val),
-            tau=0.5,
-        )
-    )
-
-    # 2) Logistic biến gốc.
-    fn, w, _, names = _fit_logistic(
-        df_tr, df_val, base_cols, y_tr, y_val, seed_used, logistic_epochs
-    )
-    artifacts.append(
-        ModelArtifacts(
-            name="Logistic (biến gốc)",
-            kind="probability",
-            score_fn=fn,
-            train_score=fn(df_tr),
-            val_score=fn(df_val),
-            feature_names=names,
-            coef=w,
-        )
-    )
-
-    # 3) Logistic biến mới.
-    fn, w, _, names = _fit_logistic(
-        df_tr, df_val, new_cols, y_tr, y_val, seed_used, logistic_epochs
-    )
-    artifacts.append(
-        ModelArtifacts(
-            name="Logistic (biến mới)",
-            kind="probability",
-            score_fn=fn,
-            train_score=fn(df_tr),
-            val_score=fn(df_val),
-            feature_names=names,
-            coef=w,
-        )
-    )
-
-    # 4) Logistic WoE.
-    fn, w, names, _, _ = _fit_woe(df_tr, y_tr, seed_used, woe_epochs)
-    artifacts.append(
-        ModelArtifacts(
-            name="Logistic WoE",
-            kind="probability",
-            score_fn=fn,
-            train_score=fn(df_tr),
-            val_score=fn(df_val),
-            feature_names=names,
-            coef=w,
-        )
-    )
-
-    # 5) PLA và 6) Pocket trên biến gốc đã chuẩn hoá.
-    for name, pocket in (("PLA", False), ("Pocket", True)):
-        fn, w, names = _fit_perceptron_variant(
-            df_tr,
-            base_cols,
-            y_tr,
-            seed_used,
-            perceptron_epochs,
-            pocket=pocket,
-        )
-        artifacts.append(
-            ModelArtifacts(
-                name=name,
-                kind="margin",
-                score_fn=fn,
-                train_score=fn(df_tr),
-                val_score=fn(df_val),
-                feature_names=names,
-                coef=w,
-            )
-        )
-
-    # 7) MLP trên biến mới.
-    fn, names = _fit_mlp(df_tr, new_cols, y_tr, seed_used, mlp_epochs)
-    artifacts.append(
-        ModelArtifacts(
-            name="MLP",
-            kind="probability",
-            score_fn=fn,
-            train_score=fn(df_tr),
-            val_score=fn(df_val),
-            feature_names=names,
-        )
-    )
-
-    # Chọn ngưỡng chỉ trên Val; majority giữ luật đa số 0.5.
-    for art in artifacts:
-        art.val_score = np.asarray(art.val_score, dtype=float).ravel()
-        art.train_score = np.asarray(art.train_score, dtype=float).ravel()
-        art.train_auc = auc_score(y_tr, art.train_score)
-        art.val_auc = auc_score(y_val, art.val_score)
-        if art.name == "Majority baseline":
-            art.tau = 0.5
-        else:
-            art.tau = select_threshold_on_val(
-                y_val, art.val_score, c_fp=c_fp, c_fn=c_fn, kind=art.kind
-            ).tau
-
-    # Test: khoá trạng thái ngay trước khi chạm Test, chấm đúng một lần.
+        raise RuntimeError("run_final_eval chỉ được phép chạy 1 lần trên tập Test.")
     _EVAL_STATE["consumed"] = True
-    for art in artifacts:
-        art.test_score = np.asarray(art.score_fn(df_te), dtype=float).ravel()
-        if art.test_score.size != y_te.size:
-            raise RuntimeError(f"{art.name}: số điểm Test không khớp nhãn")
 
-    # Chỉ số Test và bootstrap AUC.
-    summary_rows: List[Dict[str, object]] = []
-    boot_results: Dict[str, BootstrapResult] = {}
-    roc_curves: Dict[str, Tuple[np.ndarray, np.ndarray, float]] = {}
-    for i, art in enumerate(artifacts):
-        score = np.asarray(art.test_score, dtype=float)
-        auc_val = auc_score(y_te, score)
-        art.test_auc = float(auc_val)
-        gini_val = gini_from_auc(auc_val)
-        ks_val = ks_statistic(y_te, score)
-        if art.kind == "probability":
-            p_bad = np.clip(score, EPS, 1.0 - EPS)
-            ll_val = float(log_loss_score(y_te, p_bad))
-            br_val = float(brier_score(y_te, p_bad))
-        else:
-            # Margin thô (PLA/Pocket) không phải xác suất đã hiệu chỉnh.
-            ll_val = float("nan")
-            br_val = float("nan")
-        cls = classification_metrics_at_threshold(y_te, score, art.tau)
-        boot = bootstrap_auc_ci(
-            y_te, score, n_boot=n_boot, seed=seed_used + 101 * (i + 1)
-        )
-        boot_results[art.name] = boot
-        fpr, tpr = roc_curve_points(y_te, score)
-        roc_curves[art.name] = (fpr, tpr, auc_val)
-        summary_rows.append(
-            {
-                "model": art.name,
-                "kind": art.kind,
-                "tau": float(art.tau),
-                "n_test": int(y_te.size),
-                "n_bad": int(np.sum(y_te == 1)),
-                "n_good": int(np.sum(y_te == 0)),
-                "auc": float(auc_val),
-                "gini": float(gini_val),
-                "ks": float(ks_val),
-                "log_loss": ll_val,
-                "brier": br_val,
-                "precision": cls["precision"],
-                "recall": cls["recall"],
-                "f1": cls["f1"],
-                "accuracy": cls["accuracy"],
-                "intervention_rate": cls["intervention_rate"],
-                "miss_rate": cls["miss_rate"],
-                "auc_ci_low": float(boot.ci_low),
-                "auc_ci_high": float(boot.ci_high),
-                "bootstrap_n": int(boot.n_boot),
-                "val_auc": float(art.val_auc),
-                "train_auc": float(art.train_auc),
-                "threshold_note": (
-                    "luật đa số 0.5"
-                    if art.name == "Majority baseline"
-                    else f"chọn trên Val (C_FN={c_fn:g}, C_FP={c_fp:g})"
-                ),
-            }
-        )
+    from mlp import predict_mlp_proba, relu
+    from optim_linear import predict_proba_linear, train_logistic_regression
+    from perceptron import perceptron_train, pocket_train
+
+    used_seed = SEED_BASE + int(group_g) if seed is None else int(seed)
+    tdir, fdir = _ensure_dirs(outdir)
+    bundle = bundle or _load_data_bundle(data_path, seed=used_seed)
+    r1_res = r1_res or run_r1_scorecard(data_path, outdir, group_g=group_g, seed=used_seed, verbose=False)
+    models = models or _train_std_models(bundle, seed=used_seed)
+
+    df_tr_eng, df_val_eng, df_te_eng = bundle["df_tr_eng"], bundle["df_val_eng"], bundle["df_te_eng"]
+    y_tr, y_val, y_te = bundle["y_tr"], bundle["y_val"], bundle["y_te"]
+
+    # 1) Majority baseline
+    p_maj_tr = np.zeros_like(y_tr, dtype=np.float64)
+    p_maj_val = np.zeros_like(y_val, dtype=np.float64)
+    p_maj_te = np.zeros_like(y_te, dtype=np.float64)
+
+    # 2) Logistic (biến gốc)
+    X_tr_o, X_val_o, X_te_o, _ = _one_hot_and_scale(bundle["df_tr_raw"], bundle["df_val_raw"], bundle["df_te_raw"], bundle["orig_cols"])
+    res_o = train_logistic_regression(X_tr_o, y_tr, method="mini-batch", lr=0.05, epochs=40, batch_size=64, alpha=0.01, seed=used_seed)
+    w_o, b_o = res_o["w"], res_o["b"]
+
+    # 3) Logistic (WoE)
+    specs, kept, w_sc, b_sc = r1_res["specs"], r1_res["kept"], r1_res["w"], r1_res["b"]
+    X_tr_w, X_val_w, X_te_w = _transform_woe(df_tr_eng, specs, kept), _transform_woe(df_val_eng, specs, kept), _transform_woe(df_te_eng, specs, kept)
+
+    # 4) PLA & Pocket
+    y_tr_pm = np.where(y_tr == 1, 1, -1)
+    res_pla = perceptron_train(models["X_tr"], y_tr_pm, max_epochs=20, lr=1.0, shuffle=True, seed=used_seed)
+    w_pla, b_pla = res_pla["w"], res_pla["b"]
+    res_pkt = pocket_train(models["X_tr"], y_tr_pm, max_epochs=20, lr=1.0, shuffle=True, seed=used_seed)
+    w_pkt, b_pkt = res_pkt["w"], res_pkt["b"]
+
+    specs_eval = [
+        ("Majority baseline", "probability", p_maj_tr, p_maj_val, p_maj_te, 0.5, "luật đa số 0.5"),
+        ("Logistic (biến gốc)", "probability", predict_proba_linear(X_tr_o, w_o, b_o), predict_proba_linear(X_val_o, w_o, b_o), predict_proba_linear(X_te_o, w_o, b_o), None, "chọn trên Val (C_FN=5, C_FP=1)"),
+        ("Logistic (biến mới)", "probability", predict_proba_linear(models["X_tr"], models["w_log"], models["b_log"]), models["val_pd"]["Logistic"], models["test_pd"]["Logistic"], None, "chọn trên Val (C_FN=5, C_FP=1)"),
+        ("Logistic WoE", "probability", _sigmoid(X_tr_w @ w_sc + b_sc), _sigmoid(X_val_w @ w_sc + b_sc), _sigmoid(X_te_w @ w_sc + b_sc), None, "chọn trên Val (C_FN=5, C_FP=1)"),
+        ("PLA", "margin", models["X_tr"] @ w_pla + b_pla, models["X_val"] @ w_pla + b_pla, models["X_te"] @ w_pla + b_pla, None, "chọn trên Val (C_FN=5, C_FP=1)"),
+        ("Pocket", "margin", models["X_tr"] @ w_pkt + b_pkt, models["X_val"] @ w_pkt + b_pkt, models["X_te"] @ w_pkt + b_pkt, None, "chọn trên Val (C_FN=5, C_FP=1)"),
+        ("MLP", "probability", predict_mlp_proba(models["X_tr"], models["mlp_params"], act=relu), models["val_pd"]["MLP"], models["test_pd"]["MLP"], None, "chọn trên Val (C_FN=5, C_FP=1)"),
+    ]
+
+    summary_rows, roc_curves = [], []
+    test_scores_map: Dict[str, np.ndarray] = {}
+    val_aucs: Dict[str, float] = {}
+    best_tau_map: Dict[str, float] = {}
+    for name, kind, s_tr, s_val, s_te, fixed_tau, note in specs_eval:
+        tau = float(fixed_tau) if fixed_tau is not None else select_threshold_on_val(y_val, s_val, c_fp=c_fp, c_fn=c_fn, kind=kind)[0]
+        auc_te, ci_lo, ci_hi = bootstrap_auc_ci(y_te, s_te, n_boot=n_boot, seed=used_seed)
+        cm = classification_metrics_at_threshold(y_te, s_te, tau, c_fp=c_fp, c_fn=c_fn)
+        v_auc = auc_score(y_val, s_val)
+        val_aucs[name] = v_auc
+        test_scores_map[name] = s_te
+        best_tau_map[name] = tau
+        fpr, tpr, _ = roc_curve_points(y_te, s_te)
+        roc_curves.append((name, fpr, tpr, auc_te))
+        summary_rows.append({
+            "model": name, "kind": kind, "tau": tau, "n_test": cm["n"], "n_bad": cm["n_bad"], "n_good": cm["n_good"],
+            "auc": auc_te, "gini": gini_from_auc(auc_te), "ks": ks_statistic(y_te, s_te),
+            "log_loss": log_loss_score(y_te, s_te) if kind == "probability" else np.nan,
+            "brier": brier_score(y_te, s_te) if kind == "probability" else np.nan,
+            "precision": cm["precision"], "recall": cm["recall"], "f1": cm["f1"], "accuracy": cm["accuracy"],
+            "intervention_rate": cm["intervention_rate"], "miss_rate": cm["miss_rate"],
+            "auc_ci_low": ci_lo, "auc_ci_high": ci_hi, "bootstrap_n": n_boot,
+            "val_auc": v_auc, "train_auc": auc_score(y_tr, s_tr), "threshold_note": note,
+        })
+
     summary = pd.DataFrame(summary_rows)
+    summary.to_csv(tdir / "test_summary.csv", index=False, encoding="utf-8-sig")
 
-    # Chọn Top 2 theo AUC Val (tránh post-hoc selection bias trên Test).
-    ranked = sorted(artifacts, key=lambda a: a.val_auc, reverse=True)
-    top2 = ranked[:2]
-    paired = paired_bootstrap_auc_diff(
-        y_te,
-        np.asarray(top2[0].test_score, dtype=float),
-        np.asarray(top2[1].test_score, dtype=float),
-        n_boot=n_boot,
-        seed=seed_used + 7,
-    )
+    # Paired bootstrap giữa 2 mô hình có Val AUC cao nhất
+    top2 = sorted([(n, v) for n, v in val_aucs.items() if n != "Majority baseline"], key=lambda x: x[1], reverse=True)[:2]
+    m_a, m_b = top2[0][0], top2[1][0]
+    pb = paired_bootstrap_auc_diff(y_te, test_scores_map[m_a], test_scores_map[m_b], n_boot=n_boot, seed=used_seed)
+    pd.DataFrame([{"model_a": m_a, "model_b": m_b, "auc_a": pb["auc_a"], "auc_b": pb["auc_b"], "diff_obs": pb["diff_obs"], "diff_mean": pb["diff_mean"], "ci_low": pb["ci_low"], "ci_high": pb["ci_high"], "p_value": pb["p_value"], "n_boot": n_boot, "selection": "2 mô hình AUC Val cao nhất"}]).to_csv(tdir / "bootstrap_paired.csv", index=False, encoding="utf-8-sig")
 
-    # Phân tích lỗi trên mô hình có Val AUC cao nhất.
-    best = top2[0]
-    main_features = _main_feature_names(artifacts, df_te, k=5)
-    limit_median = float(np.nanmedian(pd.to_numeric(df_tr["LIMIT_BAL"], errors="coerce")))
-    errors, error_groups = analyze_errors(
-        y_te,
-        np.asarray(best.test_score, dtype=float),
-        best.tau,
-        df_te,
-        main_features,
-        k=5,
-        id_col="customer_id",
-        limit_median=limit_median,
-    )
+    # Phân tích 10 lỗi (5 FP + 5 FN tự tin nhất của mô hình tốt nhất)
+    best_s, best_tau = test_scores_map[m_a], best_tau_map[m_a]
+    pred_best = (best_s >= best_tau).astype(int)
+    fp_ids = np.flatnonzero((pred_best == 1) & (y_te == 0))
+    fn_ids = np.flatnonzero((pred_best == 0) & (y_te == 1))
+    fp_pick = fp_ids[np.argsort(-best_s[fp_ids])[:5]]
+    fn_pick = fn_ids[np.argsort(best_s[fn_ids])[:5]]
+    lim_med = float(df_te_eng["LIMIT_BAL"].median())
+    err_rows = []
+    for etype, ids in [("FP", fp_pick), ("FN", fn_pick)]:
+        for rk, cid in enumerate(ids, start=1):
+            r = df_te_eng.iloc[cid]
+            if r["TOTAL_DELAY_MONTHS"] >= 2 or r["PAY_0"] >= 1:
+                grp = "Lịch sử trễ hạn"
+            elif r["DEBT_TREND_6M"] > 0 and r["LIMIT_BAL"] >= lim_med:
+                grp = "Dư nợ tăng gần đây"
+            elif r["PAY_AMT1"] <= 500:
+                grp = "Thanh toán thấp"
+            else:
+                grp = "Khác"
+            err_rows.append({"customer_id": int(cid), "error_type": etype, "rank": rk, "y_true": int(y_te[cid]), "score": float(best_s[cid]), "tau": best_tau, "confidence": abs(float(best_s[cid]) - best_tau), "TOTAL_DELAY_MONTHS": float(r["TOTAL_DELAY_MONTHS"]), "PAY_0": float(r["PAY_0"]), "PAY_AMT1": float(r["PAY_AMT1"]), "CONSECUTIVE_DELAY_RECENT": float(r["CONSECUTIVE_DELAY_RECENT"]), "LIMIT_BAL": float(r["LIMIT_BAL"]), "reason_group": grp})
+    err_df = pd.DataFrame(err_rows)
+    grp_df = err_df.groupby(["error_type", "reason_group"]).size().reset_index(name="count")
+    err_df = err_df.merge(grp_df.rename(columns={"count": "group_count"}), on=["error_type", "reason_group"], how="left")
+    err_df.to_csv(tdir / "errors_10.csv", index=False, encoding="utf-8-sig")
+    grp_df.to_csv(tdir / "error_groups.csv", index=False, encoding="utf-8-sig")
 
-    # PSI Train vs Test cho PD của mô hình tốt nhất và các đặc trưng chính.
-    best_pd_tr = np.asarray(best.train_score, dtype=float)
-    best_pd_te = np.asarray(best.test_score, dtype=float)
-    if best.kind == "margin":
-        best_pd_tr = _sigmoid(best_pd_tr)
-        best_pd_te = _sigmoid(best_pd_te)
-    psi_rows: List[Dict[str, object]] = []
-    psi_pd, psi_pd_bins = _psi_with_bin_count(best_pd_tr, best_pd_te, n_bins=10)
-    psi_rows.append(
-        {
-            "variable": "PD",
-            "kind": "PD",
-            "source_model": best.name,
-            "psi": float(psi_pd),
-            "interpretation": psi_interpretation(psi_pd),
-            "n_bins": int(psi_pd_bins),
-        }
-    )
-    for feat in main_features:
-        if feat not in df_tr.columns or feat not in df_te.columns:
-            continue
-        psi_feat, feat_bins = _psi_with_bin_count(
-            df_tr[feat].to_numpy(dtype=float),
-            df_te[feat].to_numpy(dtype=float),
-            n_bins=10,
-        )
-        psi_rows.append(
-            {
-                "variable": feat,
-                "kind": "feature",
-                "source_model": "-",
-                "psi": float(psi_feat),
-                "interpretation": psi_interpretation(psi_feat),
-                "n_bins": int(feat_bins),
-            }
-        )
-    psi_df = pd.DataFrame(psi_rows)
+    # PSI giám sát trôi dữ liệu (Train vs Test)
+    psi_rows = []
+    psi_pd, nb_pd = population_stability_index(models["val_pd"]["MLP"], test_scores_map["MLP"])
+    psi_rows.append({"variable": "PD", "kind": "PD", "source_model": "MLP", "psi": psi_pd, "interpretation": _psi_label(psi_pd), "n_bins": nb_pd})
+    for col in ("TOTAL_DELAY_MONTHS", "PAY_0", "PAY_AMT1", "CONSECUTIVE_DELAY_RECENT", "LIMIT_BAL"):
+        pv, nb = population_stability_index(df_tr_eng[col].to_numpy(), df_te_eng[col].to_numpy())
+        psi_rows.append({"variable": col, "kind": "feature", "source_model": "-", "psi": pv, "interpretation": _psi_label(pv), "n_bins": nb})
+    pd.DataFrame(psi_rows).to_csv(tdir / "psi.csv", index=False, encoding="utf-8-sig")
 
-    # Lưu bảng.
-    summary.to_csv(tables_dir / "test_summary.csv", index=False, encoding="utf-8-sig")
-    errors.to_csv(tables_dir / "errors_10.csv", index=False, encoding="utf-8-sig")
-    error_groups.to_csv(
-        tables_dir / "error_groups.csv", index=False, encoding="utf-8-sig"
-    )
-    psi_df.to_csv(tables_dir / "psi.csv", index=False, encoding="utf-8-sig")
-    pd.DataFrame(
-        [
-            {
-                "model_a": top2[0].name,
-                "model_b": top2[1].name,
-                "auc_a": float(top2[0].test_auc),
-                "auc_b": float(top2[1].test_auc),
-                "diff_obs": float(paired.diff),
-                "diff_mean": float(paired.mean_diff),
-                "ci_low": float(paired.ci_low),
-                "ci_high": float(paired.ci_high),
-                "p_value": float(paired.p_value),
-                "n_boot": int(paired.n_boot),
-                "selection": "2 mô hình AUC Val cao nhất",
-            }
-        ]
-    ).to_csv(
-        tables_dir / "bootstrap_paired.csv", index=False, encoding="utf-8-sig"
-    )
+    # Vẽ 2 hình B9
+    fig, ax = plt.subplots(figsize=(8.6, 5.4))
+    for name, fpr, tpr, auc_v in roc_curves:
+        ax.plot(fpr, tpr, linewidth=1.8, label=f"{name} (AUC={auc_v:.4f})")
+    ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=1.0)
+    ax.set_xlabel("False Positive Rate (FPR)"); ax.set_ylabel("True Positive Rate (TPR)")
+    ax.set_title("Đường cong ROC các mô hình trên tập Test (B9.1)", fontweight="bold")
+    ax.legend(fontsize=8.2, loc="lower right"); ax.grid(alpha=0.3)
+    fig.tight_layout(); fig.savefig(fdir / "roc_all.png", dpi=250, bbox_inches="tight"); plt.close(fig)
 
-    # Lưu hình.
-    _plot_roc_all(roc_curves, figures_dir / "roc_all.png")
-    _plot_bootstrap_diff(
-        paired,
-        top2[0].name,
-        top2[1].name,
-        figures_dir / "bootstrap_diff.png",
-    )
+    fig, ax = plt.subplots(figsize=(8.2, 4.3))
+    ax.hist(pb["samples"], bins=30, color="#2A9D8F", alpha=0.75, edgecolor="black", linewidth=0.4)
+    ax.axvline(pb["diff_obs"], color="#D64045", linewidth=2.0, label=f"diff={pb['diff_obs']:+.4f}")
+    ax.axvline(pb["ci_low"], color="black", linestyle="--", linewidth=1.2, label=f"95% CI [{pb['ci_low']:+.4f}, {pb['ci_high']:+.4f}]")
+    ax.axvline(pb["ci_high"], color="black", linestyle="--", linewidth=1.2)
+    ax.set_xlabel(f"Chênh lệch AUC ({m_a} − {m_b})"); ax.set_ylabel("Tần suất")
+    ax.set_title("Kiểm định Bootstrap ghép cặp trên tập Test", fontweight="bold")
+    ax.legend(); ax.grid(alpha=0.3)
+    fig.tight_layout(); fig.savefig(fdir / "bootstrap_diff.png", dpi=250, bbox_inches="tight"); plt.close(fig)
 
     if verbose:
-        print("\n=== ĐÁNH GIÁ TEST TỔNG HỢP (R1–R4) ===")
-        show = [
-            "model",
-            "auc",
-            "gini",
-            "ks",
-            "log_loss",
-            "brier",
-            "precision",
-            "recall",
-            "f1",
-            "tau",
-            "auc_ci_low",
-            "auc_ci_high",
-        ]
-        print(summary[show].to_string(index=False, float_format=lambda v: f"{v:.4f}"))
-        print(
-            f"\nBootstrap ghép cặp {top2[0].name} - {top2[1].name}: "
-            f"diff={paired.diff:+.4f}, CI 95%=[{paired.ci_low:+.4f}, "
-            f"{paired.ci_high:+.4f}], p={paired.p_value:.4f}"
-        )
-        print("\nNhóm lỗi:")
-        if not error_groups.empty:
-            print(error_groups.to_string(index=False))
-        print("\nPSI:")
-        print(psi_df.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
-        print(f"\nĐã lưu bảng vào {tables_dir} và hình vào {figures_dir}")
-
-    return {
-        "summary": summary,
-        "artifacts": artifacts,
-        "bootstrap": boot_results,
-        "paired": paired,
-        "top2": top2,
-        "errors": errors,
-        "error_groups": error_groups,
-        "psi": psi_df,
-        "main_features": main_features,
-        "seed": seed_used,
-        "y_test": y_te,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Alias tên ngắn và CLI
-# ---------------------------------------------------------------------------
-
-gini = gini_from_auc
-ks = ks_statistic
-logloss = log_loss_score
-brier = brier_score
-psi = population_stability_index
-def majority_baseline_scores(
-    y_train: Sequence[int] | np.ndarray, n_samples: int
-) -> np.ndarray:
-    """Trả về vector điểm hằng bằng tỷ lệ vỡ nợ trên Train."""
-    return np.full(int(n_samples), float(np.mean(_to01(y_train))), dtype=float)
+        print(f"\n=== TEST SUMMARY (B9.1) ===\n{summary[['model','auc','gini','ks','tau','auc_ci_low','auc_ci_high']].to_string(index=False)}")
+    return {"summary": summary, "paired_bootstrap": pb, "errors": err_df}
 
 
 def run_all_tv4(
@@ -1555,115 +968,38 @@ def run_all_tv4(
     group_g: int = 10,
     seed: int | None = None,
     n_boot: int = 1000,
-    max_rows: int | None = None,
-    logistic_epochs: int = 1000,
-    woe_epochs: int = 2000,
-    mlp_epochs: int = 50,
-    perceptron_epochs: int = 20,
     c_fp: float = C_FP_DEFAULT,
     c_fn: float = C_FN_DEFAULT,
     verbose: bool = True,
-    save_txt: bool = True,
+    save_txt: bool = False,
 ) -> Dict[str, object]:
-    """Chạy trọn bộ phần Thành viên 4: R1 → R2 → R3 → R4 → Đánh giá tổng hợp."""
-    from cost_policy import run_r3_cost_policy
-    from explain_fair import run_r4_explain_fair
-    from scorecard import run_r1_scorecard
-    from ssm import run_r2_ssm
+    """Chạy trọn bộ phần Thành viên 4: R1 → R2 → R3 → R4 → Đánh giá Test (1 lần)."""
+    _EVAL_STATE["consumed"] = False
+    used_seed = SEED_BASE + int(group_g) if seed is None else int(seed)
+    bundle = _load_data_bundle(data_path, seed=used_seed)
+    models = _train_std_models(bundle, seed=used_seed)
 
-    r1 = run_r1_scorecard(
-        data_path=data_path,
-        outdir=outdir,
-        group_g=group_g,
-        seed=seed,
-        verbose=verbose,
-    )
-    r2 = run_r2_ssm(
-        data_path=data_path,
-        outdir=outdir,
-        group_g=group_g,
-        seed=seed,
-        mlp_epochs=mlp_epochs,
-        verbose=verbose,
-        save_txt=save_txt,
-    )
-    r3 = run_r3_cost_policy(
-        data_path=data_path,
-        outdir=outdir,
-        group_g=group_g,
-        seed=seed,
-        c_fp=c_fp,
-        c_fn=c_fn,
-        mlp_epochs=mlp_epochs,
-        verbose=verbose,
-        save_txt=save_txt,
-    )
-    r4 = run_r4_explain_fair(
-        data_path=data_path,
-        outdir=outdir,
-        group_g=group_g,
-        seed=seed,
-        verbose=verbose,
-        save_txt=save_txt,
-    )
-    final = run_final_eval(
-        data_path=data_path,
-        outdir=outdir,
-        group_g=group_g,
-        seed=seed,
-        n_boot=n_boot,
-        max_rows=max_rows,
-        logistic_epochs=logistic_epochs,
-        woe_epochs=woe_epochs,
-        mlp_epochs=mlp_epochs,
-        perceptron_epochs=perceptron_epochs,
-        c_fp=c_fp,
-        c_fn=c_fn,
-        verbose=verbose,
-    )
+    r1 = run_r1_scorecard(data_path=data_path, outdir=outdir, group_g=group_g, seed=used_seed, verbose=verbose)
+    r2 = run_r2_ssm(data_path=data_path, outdir=outdir, group_g=group_g, seed=used_seed, verbose=verbose, models=models, bundle=bundle)
+    r3 = run_r3_cost_policy(data_path=data_path, outdir=outdir, group_g=group_g, seed=used_seed, c_fp=c_fp, c_fn=c_fn, verbose=verbose, models=models, bundle=bundle)
+    r4 = run_r4_explain_fair(data_path=data_path, outdir=outdir, group_g=group_g, seed=used_seed, verbose=verbose, r1_res=r1, models=models, bundle=bundle)
+    final = run_final_eval(data_path=data_path, outdir=outdir, group_g=group_g, seed=used_seed, n_boot=n_boot, c_fp=c_fp, c_fn=c_fn, verbose=verbose, r1_res=r1, models=models, bundle=bundle)
     return {"r1": r1, "r2": r2, "r3": r3, "r4": r4, "final": final}
 
 
 def main() -> None:
-    """CLI: ``python evaluate.py [--all] --data ... --outdir . --group 1``."""
-    parser = argparse.ArgumentParser(
-        description="Đánh giá Test tổng hợp R1–R4 cho dự báo vỡ nợ"
-    )
-    parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Chạy trọn bộ R1 (scorecard) → R2 (SSM) → R3 (chi phí) → R4 (XAI/fairness) → B9 (final eval)",
-    )
+    parser = argparse.ArgumentParser(description="Đánh giá Test tổng hợp R1–R4 & B9")
+    parser.add_argument("--all", action="store_true", help="Chạy trọn bộ R1–R4 & B9")
     parser.add_argument("--data", default="default of credit card clients.xls")
     parser.add_argument("--outdir", default=".")
-    parser.add_argument("--group", type=int, default=10, help="G để SEED = 2026 + G")
-    parser.add_argument("--seed", type=int, default=None, help="SEED trực tiếp")
-    parser.add_argument(
-        "--boot", "--n-boot", dest="boot", type=int, default=1000, help="Số lần bootstrap"
-    )
-    parser.add_argument("--max-rows", type=int, default=None, help="Giới hạn số dòng (smoke)")
-    parser.add_argument("--logistic-epochs", type=int, default=1000)
-    parser.add_argument("--woe-epochs", type=int, default=2000)
-    parser.add_argument("--mlp-epochs", type=int, default=50)
-    parser.add_argument("--perceptron-epochs", type=int, default=20)
-    parser.add_argument("--c-fp", type=float, default=C_FP_DEFAULT)
-    parser.add_argument("--c-fn", type=float, default=C_FN_DEFAULT)
+    parser.add_argument("--group", type=int, default=10)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--boot", type=int, default=1000)
     args = parser.parse_args()
-    runner = run_all_tv4 if args.all else run_final_eval
-    runner(
-        data_path=args.data,
-        outdir=args.outdir,
-        group_g=args.group,
-        seed=args.seed,
-        n_boot=args.boot,
-        max_rows=args.max_rows,
-        logistic_epochs=args.logistic_epochs,
-        woe_epochs=args.woe_epochs,
-        mlp_epochs=args.mlp_epochs,
-        perceptron_epochs=args.perceptron_epochs,
-        c_fp=args.c_fp,
-        c_fn=args.c_fn,
-    )
+    if args.all:
+        run_all_tv4(data_path=args.data, outdir=args.outdir, group_g=args.group, seed=args.seed, n_boot=args.boot, verbose=True)
+    else:
+        run_final_eval(data_path=args.data, outdir=args.outdir, group_g=args.group, seed=args.seed, n_boot=args.boot, verbose=True)
 
 
 if __name__ == "__main__":

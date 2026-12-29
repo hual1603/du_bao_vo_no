@@ -1,7 +1,7 @@
 {
   "group_g": 10,
   "seed": 2036,
-  "elapsed_sec": 671.17,
+  "elapsed_sec": 622.09,
   "data_metadata": {
     "dataset_name": "Default of Credit Card Clients",
     "uci_id": 350,
@@ -15,8 +15,8 @@
     "sha256": "30c6be3abd8dcfd3e6096c828bad8c2f011238620f5369220bd60cfc82700933",
     "expected_sha256": "4cd2b8c533ea16075de5d8869dc3cac5c3149a2045cf2f2364cfabc386094900",
     "sha256_match": false,
-    "file_timestamp": "2026-12-24T20:20:29+07:00",
-    "verified_at": "2026-12-29T13:58:04+07:00"
+    "file_timestamp": "2026-12-29T18:38:12+07:00",
+    "verified_at": "2026-12-29T18:38:12+07:00"
   },
   "cleaning_stats": {
     "education_before": {
